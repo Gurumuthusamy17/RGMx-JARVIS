@@ -1,0 +1,26 @@
+{
+  "appName": "RGMx – Jarvis",
+  "subtitle": "Coca-Cola India · Revenue Growth Management assistant",
+  "stageBadge": "RGMx",
+  "bottlerLabel": "Bottler: Sangam Beverages (illustrative)",
+  "dataAsOf": "Data as of Oct 2026",
+  "footerDisclaimer": "RGMx – Jarvis · Coca-Cola India · Illustrative mock-up prepared by Tiger Analytics for discussion. Bottler, volumes, prices and financials are fictional. Base and Simulated Scenarios are model predictions; last-year actuals are shown for reference only. Gross profit and margin are indicative, subject to P&L data. HHP and Nielsen figures are placeholders until the client's extract is loaded.",
+  "states": ["Telangana", "Uttar Pradesh"],
+  "categories": ["Sparkling", "Juices & Hydration"],
+  "packTypes": ["All", "600 - 750 ml", "2 L"],
+  "geographyMeta": {
+    "Telangana": {
+      "country": "India",
+      "region": "South",
+      "sampleCities": ["Hyderabad", "Warangal", "Nizamabad", "Karimnagar"],
+      "surveyRespondents": 680
+    },
+    "Uttar Pradesh": {
+      "country": "India",
+      "region": "North",
+      "sampleCities": ["Lucknow", "Kanpur", "Varanasi", "Agra"],
+      "surveyRespondents": 620
+    }
+  },
+  "channels": ["General Trade (GT)", "Modern Trade (MT)", "Eating & Drinking (E&D)"]
+}

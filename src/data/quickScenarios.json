@@ -1,0 +1,46 @@
+{
+  "Sparkling": [
+    {
+      "skuId": "thums-up-750",
+      "label": "Thums Up 750ml: ₹40 → ₹35",
+      "targetPrice": 35
+    },
+    {
+      "skuId": "sprite-2l",
+      "label": "Sprite 2L: ₹90 → ₹95",
+      "targetPrice": 95
+    },
+    {
+      "skuId": "coca-cola-750",
+      "label": "Coca-Cola 750ml: ₹40 → ₹42",
+      "targetPrice": 42
+    },
+    {
+      "skuId": "thums-up-2l",
+      "label": "Thums Up 2L: ₹90 → ₹85",
+      "targetPrice": 85
+    }
+  ],
+  "Juices & Hydration": [
+    {
+      "skuId": "maaza-600",
+      "label": "Maaza 600ml: ₹40 → ₹35",
+      "targetPrice": 35
+    },
+    {
+      "skuId": "maaza-2l",
+      "label": "Maaza 2L: ₹115 → ₹120",
+      "targetPrice": 120
+    },
+    {
+      "skuId": "minute-maid-600",
+      "label": "Minute Maid Pulpy 600ml: ₹45 → ₹40",
+      "targetPrice": 40
+    },
+    {
+      "skuId": "kinley-2l",
+      "label": "Kinley 2L: ₹30 → ₹28",
+      "targetPrice": 28
+    }
+  ]
+}

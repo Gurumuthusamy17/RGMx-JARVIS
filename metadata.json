@@ -1,0 +1,8 @@
+{
+  "name": "RGMx – Jarvis",
+  "description": "Coca-Cola India · Revenue Growth Management assistant",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

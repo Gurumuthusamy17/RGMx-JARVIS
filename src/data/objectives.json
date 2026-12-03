@@ -1,0 +1,89 @@
+[
+  {
+    "id": "price affordability",
+    "label": "Price & Affordability Impact",
+    "calloutBadge": "Scope:",
+    "calloutBody": "How sensitive are our 600 - 750 ml and 2 L packs to price, what happens to volume, NSV and gross profit if we change a price, and how are our packs doing with shoppers and in stores?",
+    "dataNote": "Data: Sales history (NSR2.0, KOINE), conjoint survey, household panel (HHP), Nielsen retail audit, pack economics (indicative)",
+    "questions": [
+      {
+        "id": "q1",
+        "template": "Which of our 600 - 750 ml and 2 L packs are most price sensitive in {state}?"
+      },
+      {
+        "id": "q2",
+        "template": "What happens to volume, NSV and GP if Thums Up 750ml goes from ₹40 to ₹35 in {state}?"
+      },
+      {
+        "id": "q3",
+        "template": "If Sprite 2L goes from ₹90 to ₹95 in {state}, how much volume do we lose, and do NSV and GP still grow?"
+      },
+      {
+        "id": "q4",
+        "template": "How is our sparkling portfolio doing with shoppers (HHP) and in stores (Nielsen) in {state}?"
+      },
+      {
+        "id": "q5",
+        "template": "Which 600 - 750 ml and 2 L packs bring in the most households and repeat buyers in {state}, and how price-sensitive are they?"
+      }
+    ]
+  },
+  {
+    "id": "pack-price-ladder",
+    "label": "Pack-Price Architecture & Ladder",
+    "calloutBadge": "Focus Lens:",
+    "calloutBody": "Are our ₹/litre price ladders consistent across 600 - 750 ml and 2 L packs, and where do price thresholds create switching risk?",
+    "dataNote": "Data: Conjoint price thresholds, ₹/litre architecture, cross-SKU switching matrix, pack margin benchmarks",
+    "questions": [
+      {
+        "id": "q-ladder-1",
+        "template": "How does the ₹/litre price ladder look across 600 - 750 ml and 2 L packs in {state}?"
+      },
+      {
+        "id": "q-ladder-2",
+        "template": "If we raise Thums Up 750ml from ₹40 to ₹45 in {state}, how much volume shifts to Coca-Cola 750ml vs competitors?"
+      },
+      {
+        "id": "q-ladder-3",
+        "template": "Which 600 - 750 ml and 2 L packs have the highest GP upside if taken above current shelf price in {state}?"
+      },
+      {
+        "id": "q-ladder-4",
+        "template": "Compare elasticity agreement across all 10 SKUs in {state} — where is sales history thin?"
+      },
+      {
+        "id": "q-ladder-5",
+        "template": "What happens to volume and margin if Thums Up 2L drops from ₹90 to ₹85 in {state}?"
+      }
+    ]
+  },
+  {
+    "id": "shopper-channel",
+    "label": "Shopper & Channel Performance (HHP & Nielsen)",
+    "calloutBadge": "Focus Lens:",
+    "calloutBody": "Which 600 - 750 ml and 2 L packs drive household recruitment and repeat frequency in HHP, and how is retail distribution and out-of-stock trending in Nielsen?",
+    "dataNote": "Data: Household Panel (HHP) penetration & repeat, Nielsen retail audit value share, numeric distribution & OOS",
+    "questions": [
+      {
+        "id": "q4",
+        "template": "How is our sparkling portfolio doing with shoppers (HHP) and in stores (Nielsen) in {state}?"
+      },
+      {
+        "id": "q5",
+        "template": "Which 600 - 750 ml and 2 L packs bring in the most households and repeat buyers in {state}, and how price-sensitive are they?"
+      },
+      {
+        "id": "q-hhp-3",
+        "template": "Where are we losing share in stores in {state} — price sensitivity or out-of-stock?"
+      },
+      {
+        "id": "q-hhp-4",
+        "template": "Which 600 - 750 ml vs 2 L packs act as entry recruiters vs high-repeat core staples in {state}?"
+      },
+      {
+        "id": "q2",
+        "template": "What happens to volume, NSV and GP if Thums Up 750ml goes from ₹40 to ₹35 in {state}?"
+      }
+    ]
+  }
+]
