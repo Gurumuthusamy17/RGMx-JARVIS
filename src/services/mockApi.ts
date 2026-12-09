@@ -19,6 +19,10 @@ import {
   computeSimulation,
   snapToTestedPrice,
 } from './simulationEngine';
+import {
+  formatCompactCurrency,
+  formatCompactNumber,
+} from '../utils/formatters';
 
 const delay = (ms = 140) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -182,6 +186,13 @@ export async function saveScenario(
     marginImpactPts: sim.marginImpactPts,
     simNsvLakh: sim.simNsvLakh,
     simGpLakh: sim.simGpLakh,
+    simTransactions: sim.simTransactions,
+    simVolumeUc: sim.simVolumeUc,
+    simGsvInr: sim.simGsvInr,
+    simNsvInr: sim.simNsvInr,
+    simBottlerGpInr: sim.simBottlerGpInr,
+    simSystemGpInr: sim.simSystemGpInr,
+    systemGpImpactPct: sim.systemGpImpactPct,
     confidence: sim.confidence,
   };
 
@@ -210,72 +221,341 @@ function nowTime(): string {
   });
 }
 
+function fmtSignPct(n: number): string {
+  return `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
+}
+
+function fmtSignPts(n: number): string {
+  return `${n > 0 ? '+' : ''}${n.toFixed(1)} pts`;
+}
+
+function toneOf(val: number): 'positive' | 'negative' | 'neutral' {
+  if (val > 0) return 'positive';
+  if (val < 0) return 'negative';
+  return 'neutral';
+}
+
+function buildSimulationKpiHighlights(
+  sim: SimulationResult
+): NonNullable<ChatMessage['highlights']> {
+  return [
+    {
+      label: 'Transaction',
+      value: fmtSignPct(sim.transactionImpactPct),
+      subtext: `${formatCompactNumber(sim.transactionDelta, true)} txns`,
+      detail: `${formatCompactNumber(sim.baseTransactions)} → ${formatCompactNumber(sim.simTransactions)}`,
+      tone: toneOf(sim.transactionImpactPct),
+    },
+    {
+      label: 'Volume UC',
+      value: fmtSignPct(sim.volumeUcImpactPct),
+      subtext: `${formatCompactNumber(sim.volumeUcDelta, true)} UC`,
+      detail: `${formatCompactNumber(sim.baseVolumeUc)} → ${formatCompactNumber(sim.simVolumeUc)} UC`,
+      tone: toneOf(sim.volumeUcImpactPct),
+    },
+    {
+      label: 'Volume PC',
+      value: fmtSignPct(sim.volumePcImpactPct),
+      subtext: `${formatCompactNumber(sim.volumePcDelta, true)} PC`,
+      detail: `${formatCompactNumber(sim.baseVolumePc)} → ${formatCompactNumber(sim.simVolumePc)} PC`,
+      tone: toneOf(sim.volumePcImpactPct),
+    },
+    {
+      label: 'GSV',
+      value: fmtSignPct(sim.gsvImpactPct),
+      subtext: formatCompactCurrency(sim.gsvDeltaInr, true),
+      detail: `${formatCompactCurrency(sim.baseGsvInr)} → ${formatCompactCurrency(sim.simGsvInr)}`,
+      tone: toneOf(sim.gsvImpactPct),
+    },
+    {
+      label: 'NSV',
+      value: fmtSignPct(sim.nsvImpactPct),
+      subtext: formatCompactCurrency(sim.nsvDeltaInr, true),
+      detail: `${formatCompactCurrency(sim.baseNsvInr)} → ${formatCompactCurrency(sim.simNsvInr)}`,
+      tone: toneOf(sim.nsvImpactPct),
+    },
+    {
+      label: 'Bottler GP',
+      value: fmtSignPct(sim.bottlerGpImpactPct),
+      subtext: formatCompactCurrency(sim.bottlerGpDeltaInr, true),
+      detail: `${formatCompactCurrency(sim.baseBottlerGpInr)} → ${formatCompactCurrency(sim.simBottlerGpInr)}`,
+      tone: toneOf(sim.bottlerGpImpactPct),
+    },
+    {
+      label: 'Bottler GM%',
+      value: fmtSignPts(sim.bottlerGmImpactPts),
+      subtext: 'Bottler GP / NSV',
+      detail: `${sim.baseBottlerGmPct.toFixed(1)}% → ${sim.simBottlerGmPct.toFixed(1)}%`,
+      tone: toneOf(sim.bottlerGmImpactPts),
+    },
+    {
+      label: 'System GP',
+      value: fmtSignPct(sim.systemGpImpactPct),
+      subtext: formatCompactCurrency(sim.systemGpDeltaInr, true),
+      detail: `${formatCompactCurrency(sim.baseSystemGpInr)} → ${formatCompactCurrency(sim.simSystemGpInr)}`,
+      tone: toneOf(sim.systemGpImpactPct),
+    },
+    {
+      label: 'System GM%',
+      value: fmtSignPts(sim.systemGmImpactPts),
+      subtext: 'System GP / NSV',
+      detail: `${sim.baseSystemGmPct.toFixed(1)}% → ${sim.simSystemGmPct.toFixed(1)}%`,
+      tone: toneOf(sim.systemGmImpactPts),
+    },
+  ];
+}
+
+function buildPortfolioBaselineKpis(
+  skus: SkuRecord[]
+): NonNullable<ChatMessage['highlights']> {
+  const sims = skus.map((s) => computeSimulation(s, s.shelfPrice));
+  const totalTxns = sims.reduce((a, b) => a + b.baseTransactions, 0);
+  const lyTxns = sims.reduce((a, b) => a + b.lyTransactions, 0);
+  const totalUc = sims.reduce((a, b) => a + b.baseVolumeUc, 0);
+  const lyUc = sims.reduce((a, b) => a + b.lyVolumeUc, 0);
+  const totalPc = sims.reduce((a, b) => a + b.baseVolumePc, 0);
+  const lyPc = sims.reduce((a, b) => a + b.lyVolumePc, 0);
+  const totalGsv = sims.reduce((a, b) => a + b.baseGsvInr, 0);
+  const lyGsv = sims.reduce((a, b) => a + b.lyGsvInr, 0);
+  const totalNsv = sims.reduce((a, b) => a + b.baseNsvInr, 0);
+  const lyNsv = sims.reduce((a, b) => a + b.lyNsvInr, 0);
+  const totalBottlerGp = sims.reduce((a, b) => a + b.baseBottlerGpInr, 0);
+  const lyBottlerGp = sims.reduce((a, b) => a + b.lyBottlerGpInr, 0);
+  const totalSystemGp = sims.reduce((a, b) => a + b.baseSystemGpInr, 0);
+  const lySystemGp = sims.reduce((a, b) => a + b.lySystemGpInr, 0);
+
+  const bottlerGmPct = totalNsv > 0 ? (totalBottlerGp / totalNsv) * 100 : 0;
+  const lyBottlerGmPct = lyNsv > 0 ? (lyBottlerGp / lyNsv) * 100 : 0;
+  const bottlerGmVsLy = Number((bottlerGmPct - lyBottlerGmPct).toFixed(1));
+
+  const systemGmPct = totalNsv > 0 ? (totalSystemGp / totalNsv) * 100 : 0;
+  const lySystemGmPct = lyNsv > 0 ? (lySystemGp / lyNsv) * 100 : 0;
+  const systemGmVsLy = Number((systemGmPct - lySystemGmPct).toFixed(1));
+
+  const scopeDetail =
+    skus.length === 1
+      ? `${skus[0].name} · avg month`
+      : `${skus.length} SKUs in scope · avg month`;
+
+  return [
+    {
+      label: 'Transaction',
+      value: formatCompactNumber(totalTxns),
+      subtext: `LY ${formatCompactNumber(lyTxns)}`,
+      detail: scopeDetail,
+      tone: 'neutral',
+    },
+    {
+      label: 'Volume UC',
+      value: `${formatCompactNumber(totalUc)} UC`,
+      subtext: `LY ${formatCompactNumber(lyUc)} UC`,
+      detail: scopeDetail,
+      tone: 'neutral',
+    },
+    {
+      label: 'Volume PC',
+      value: `${formatCompactNumber(totalPc)} PC`,
+      subtext: `LY ${formatCompactNumber(lyPc)} PC`,
+      detail: scopeDetail,
+      tone: 'neutral',
+    },
+    {
+      label: 'GSV',
+      value: formatCompactCurrency(totalGsv),
+      subtext: `LY ${formatCompactCurrency(lyGsv)}`,
+      detail: scopeDetail,
+      tone: 'neutral',
+    },
+    {
+      label: 'NSV',
+      value: formatCompactCurrency(totalNsv),
+      subtext: `LY ${formatCompactCurrency(lyNsv)}`,
+      detail: scopeDetail,
+      tone: 'neutral',
+    },
+    {
+      label: 'Bottler GP',
+      value: formatCompactCurrency(totalBottlerGp),
+      subtext: `LY ${formatCompactCurrency(lyBottlerGp)}`,
+      detail: scopeDetail,
+      tone: 'neutral',
+    },
+    {
+      label: 'Bottler GM%',
+      value: `${bottlerGmPct.toFixed(1)}%`,
+      subtext: `${fmtSignPts(bottlerGmVsLy)} vs LY`,
+      detail: 'Bottler GP / NSV',
+      tone: toneOf(bottlerGmVsLy),
+    },
+    {
+      label: 'System GP',
+      value: formatCompactCurrency(totalSystemGp),
+      subtext: `LY ${formatCompactCurrency(lySystemGp)}`,
+      detail: scopeDetail,
+      tone: 'neutral',
+    },
+    {
+      label: 'System GM%',
+      value: `${systemGmPct.toFixed(1)}%`,
+      subtext: `${fmtSignPts(systemGmVsLy)} vs LY`,
+      detail: 'System GP / NSV',
+      tone: toneOf(systemGmVsLy),
+    },
+  ];
+}
+
+function buildSimulationTableRows(
+  sim: SimulationResult,
+  includeStatusCol = false
+): string[][] {
+  const growLabel = (delta: number, isVol = false) =>
+    delta > 0 ? 'Yes' : delta < 0 ? (isVol ? 'Loses volume' : 'No') : 'Flat';
+
+  const rows: {
+    metric: string;
+    base: string;
+    simulated: string;
+    change: string;
+    status: string;
+  }[] = [
+    {
+      metric: 'Transaction',
+      base: formatCompactNumber(sim.baseTransactions),
+      simulated: formatCompactNumber(sim.simTransactions),
+      change: `${fmtSignPct(sim.transactionImpactPct)} (${formatCompactNumber(sim.transactionDelta, true)})`,
+      status: growLabel(sim.transactionDelta, true),
+    },
+    {
+      metric: 'Volume UC',
+      base: `${formatCompactNumber(sim.baseVolumeUc)} UC`,
+      simulated: `${formatCompactNumber(sim.simVolumeUc)} UC`,
+      change: `${fmtSignPct(sim.volumeUcImpactPct)} (${formatCompactNumber(sim.volumeUcDelta, true)} UC)`,
+      status: growLabel(sim.volumeUcDelta, true),
+    },
+    {
+      metric: 'Volume PC',
+      base: `${formatCompactNumber(sim.baseVolumePc)} PC`,
+      simulated: `${formatCompactNumber(sim.simVolumePc)} PC`,
+      change: `${fmtSignPct(sim.volumePcImpactPct)} (${formatCompactNumber(sim.volumePcDelta, true)} PC)`,
+      status: growLabel(sim.volumePcDelta, true),
+    },
+    {
+      metric: 'GSV',
+      base: formatCompactCurrency(sim.baseGsvInr),
+      simulated: formatCompactCurrency(sim.simGsvInr),
+      change: `${fmtSignPct(sim.gsvImpactPct)} (${formatCompactCurrency(sim.gsvDeltaInr, true)})`,
+      status: growLabel(sim.gsvDeltaInr),
+    },
+    {
+      metric: 'NSV',
+      base: formatCompactCurrency(sim.baseNsvInr),
+      simulated: formatCompactCurrency(sim.simNsvInr),
+      change: `${fmtSignPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)})`,
+      status: growLabel(sim.nsvDeltaInr),
+    },
+    {
+      metric: 'Bottler GP',
+      base: formatCompactCurrency(sim.baseBottlerGpInr),
+      simulated: formatCompactCurrency(sim.simBottlerGpInr),
+      change: `${fmtSignPct(sim.bottlerGpImpactPct)} (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)})`,
+      status: growLabel(sim.bottlerGpDeltaInr),
+    },
+    {
+      metric: 'Bottler GM%',
+      base: `${sim.baseBottlerGmPct.toFixed(1)}%`,
+      simulated: `${sim.simBottlerGmPct.toFixed(1)}%`,
+      change: fmtSignPts(sim.bottlerGmImpactPts),
+      status: growLabel(sim.bottlerGmImpactPts),
+    },
+    {
+      metric: 'System GP',
+      base: formatCompactCurrency(sim.baseSystemGpInr),
+      simulated: formatCompactCurrency(sim.simSystemGpInr),
+      change: `${fmtSignPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)})`,
+      status: growLabel(sim.systemGpDeltaInr),
+    },
+    {
+      metric: 'System GM%',
+      base: `${sim.baseSystemGmPct.toFixed(1)}%`,
+      simulated: `${sim.simSystemGmPct.toFixed(1)}%`,
+      change: fmtSignPts(sim.systemGmImpactPts),
+      status: growLabel(sim.systemGmImpactPts),
+    },
+  ];
+
+  return rows.map((r) =>
+    includeStatusCol
+      ? [r.metric, r.base, r.simulated, r.change, r.status]
+      : [r.metric, r.base, r.simulated, r.change]
+  );
+}
+
 function buildSimulationChart(sim: SimulationResult): ChatComparisonChart {
+  const statusFor = (deltaPct: number, isVol = false) => ({
+    statusLabel: isVol
+      ? deltaPct < 0
+        ? 'Loses vol'
+        : deltaPct > 0
+          ? 'Gains vol'
+          : 'Flat'
+      : deltaPct > 0
+        ? 'Grows'
+        : deltaPct < 0
+          ? 'Declines'
+          : 'Flat',
+    statusTone: toneOf(deltaPct),
+  });
+
   return {
     title: `Base (₹${sim.currentPrice}) vs Simulated (₹${sim.newPrice}) — ${sim.sku.name}`,
-    subtitle: `${sim.sku.state} · per average month · volume loss vs NSV & GP growth`,
+    subtitle: `${sim.sku.state} · per average month · values in B / M / K`,
     baseLegend: `Base (₹${sim.currentPrice})`,
     simLegend: `Simulated (₹${sim.newPrice})`,
     items: [
       {
-        label: 'Volume (lakh)',
-        baseValue: sim.baseVolumeLakh,
-        simValue: sim.simVolumeLakh,
-        baseLabel: `${sim.baseVolumeLakh.toFixed(1)}L`,
-        simLabel: `${sim.simVolumeLakh.toFixed(1)}L`,
-        deltaPct: sim.volumeImpactPct,
-        statusLabel:
-          sim.volumeImpactPct < 0
-            ? 'Loses vol'
-            : sim.volumeImpactPct > 0
-              ? 'Gains vol'
-              : 'Flat',
-        statusTone:
-          sim.volumeImpactPct > 0
-            ? 'positive'
-            : sim.volumeImpactPct < 0
-              ? 'negative'
-              : 'neutral',
+        label: 'Volume UC',
+        baseValue: sim.baseVolumeUc,
+        simValue: sim.simVolumeUc,
+        baseLabel: formatCompactNumber(sim.baseVolumeUc),
+        simLabel: formatCompactNumber(sim.simVolumeUc),
+        deltaPct: sim.volumeUcImpactPct,
+        ...statusFor(sim.volumeUcImpactPct, true),
       },
       {
-        label: 'NSV (₹ lakh)',
-        baseValue: sim.baseNsvLakh,
-        simValue: sim.simNsvLakh,
-        baseLabel: `₹${sim.baseNsvLakh.toFixed(1)}L`,
-        simLabel: `₹${sim.simNsvLakh.toFixed(1)}L`,
+        label: 'GSV',
+        baseValue: sim.baseGsvInr,
+        simValue: sim.simGsvInr,
+        baseLabel: formatCompactCurrency(sim.baseGsvInr),
+        simLabel: formatCompactCurrency(sim.simGsvInr),
+        deltaPct: sim.gsvImpactPct,
+        ...statusFor(sim.gsvImpactPct),
+      },
+      {
+        label: 'NSV',
+        baseValue: sim.baseNsvInr,
+        simValue: sim.simNsvInr,
+        baseLabel: formatCompactCurrency(sim.baseNsvInr),
+        simLabel: formatCompactCurrency(sim.simNsvInr),
         deltaPct: sim.nsvImpactPct,
-        statusLabel:
-          sim.nsvImpactPct > 0
-            ? 'Grows'
-            : sim.nsvImpactPct < 0
-              ? 'Declines'
-              : 'Flat',
-        statusTone:
-          sim.nsvImpactPct > 0
-            ? 'positive'
-            : sim.nsvImpactPct < 0
-              ? 'negative'
-              : 'neutral',
+        ...statusFor(sim.nsvImpactPct),
       },
       {
-        label: 'Gross profit* (₹ lakh)',
-        baseValue: sim.baseGpLakh,
-        simValue: sim.simGpLakh,
-        baseLabel: `₹${sim.baseGpLakh.toFixed(1)}L`,
-        simLabel: `₹${sim.simGpLakh.toFixed(1)}L`,
-        deltaPct: sim.gpImpactPct,
-        statusLabel:
-          sim.gpImpactPct > 0
-            ? 'Grows'
-            : sim.gpImpactPct < 0
-              ? 'Declines'
-              : 'Flat',
-        statusTone:
-          sim.gpImpactPct > 0
-            ? 'positive'
-            : sim.gpImpactPct < 0
-              ? 'negative'
-              : 'neutral',
+        label: 'Bottler GP',
+        baseValue: sim.baseBottlerGpInr,
+        simValue: sim.simBottlerGpInr,
+        baseLabel: formatCompactCurrency(sim.baseBottlerGpInr),
+        simLabel: formatCompactCurrency(sim.simBottlerGpInr),
+        deltaPct: sim.bottlerGpImpactPct,
+        ...statusFor(sim.bottlerGpImpactPct),
+      },
+      {
+        label: 'System GP',
+        baseValue: sim.baseSystemGpInr,
+        simValue: sim.simSystemGpInr,
+        baseLabel: formatCompactCurrency(sim.baseSystemGpInr),
+        simLabel: formatCompactCurrency(sim.simSystemGpInr),
+        deltaPct: sim.systemGpImpactPct,
+        ...statusFor(sim.systemGpImpactPct),
       },
     ],
   };
@@ -344,30 +624,35 @@ export async function askJarvisAssistant(
       targetSku.id,
       targetPrice
     );
-    const lostTotal = Math.abs(sim.volumeDeltaLakh);
+    const absTxns = Math.abs(sim.transactionDelta);
+    const absUc = Math.abs(sim.volumeUcDelta);
     return {
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `At ₹${sim.newPrice} in ${effectiveFilters.state}, ${targetSku.name} loses ${Math.abs(sim.volumeImpactPct)}% volume (${lostTotal.toFixed(1)} lakh bottles/month): ${targetSku.switching.competitorPct}% shifts to competitors, ${targetSku.switching.ownSkusPct}% is recaptured by own SKUs (led by ${targetSku.switching.mainOwnSku}), and ${targetSku.switching.leavesCategoryPct}% leaves the category.`,
+      text: `At ₹${sim.newPrice} in ${effectiveFilters.state}, ${targetSku.name} loses ${Math.abs(sim.transactionImpactPct).toFixed(1)}% volume (${formatCompactNumber(absTxns)} transactions / ${formatCompactNumber(absUc)} UC per month): ${targetSku.switching.competitorPct}% shifts to competitors, ${targetSku.switching.ownSkusPct}% is recaptured by own SKUs (led by ${targetSku.switching.mainOwnSku}), and ${targetSku.switching.leavesCategoryPct}% exits the category.`,
       metaLine: `${effectiveFilters.state} · ${targetSku.name} · Conjoint switching model`,
+      highlights: buildSimulationKpiHighlights(sim),
       table: {
-        headers: ['Lost volume destination', 'Share', 'Est. volume'],
+        headers: ['Lost volume destination', 'Share', 'Transactions', 'Volume UC'],
         rows: [
           [
-            'Competitor brands',
+            'Competition Sourcing/Cannibalization',
             `${targetSku.switching.competitorPct}%`,
-            `${((lostTotal * targetSku.switching.competitorPct) / 100).toFixed(2)} lakh`,
+            formatCompactNumber(Math.round((absTxns * targetSku.switching.competitorPct) / 100)),
+            `${formatCompactNumber(Math.round((absUc * targetSku.switching.competitorPct) / 100))} UC`,
           ],
           [
-            `Own SKUs (led by ${targetSku.switching.mainOwnSku})`,
+            `Internal Sourcing/Cannibalization (led by ${targetSku.switching.mainOwnSku})`,
             `${targetSku.switching.ownSkusPct}%`,
-            `${((lostTotal * targetSku.switching.ownSkusPct) / 100).toFixed(2)} lakh`,
+            formatCompactNumber(Math.round((absTxns * targetSku.switching.ownSkusPct) / 100)),
+            `${formatCompactNumber(Math.round((absUc * targetSku.switching.ownSkusPct) / 100))} UC`,
           ],
           [
-            'Leaves category altogether',
+            'Recruitment into Category/Exit from Category',
             `${targetSku.switching.leavesCategoryPct}%`,
-            `${((lostTotal * targetSku.switching.leavesCategoryPct) / 100).toFixed(2)} lakh`,
+            formatCompactNumber(Math.round((absTxns * targetSku.switching.leavesCategoryPct) / 100)),
+            `${formatCompactNumber(Math.round((absUc * targetSku.switching.leavesCategoryPct) / 100))} UC`,
           ],
         ],
       },
@@ -394,39 +679,18 @@ export async function askJarvisAssistant(
     const sprite2l =
       allStateSkus.find((s) => s.id === 'sprite-2l') ?? pool[0];
     const sim = await runPriceSimulation(effectiveFilters, sprite2l.id, 95);
-    const nsvGrows = sim.nsvImpactPct > 0;
-    const gpGrows = sim.gpImpactPct > 0;
-    const volLostPct = Math.abs(sim.volumeImpactPct).toFixed(1);
-    const volLostLakh = Math.abs(sim.volumeDeltaLakh).toFixed(1);
+    const nsvGrows = sim.nsvDeltaInr > 0;
+    const bottlerGpGrows = sim.bottlerGpDeltaInr > 0;
+    const systemGpGrows = sim.systemGpDeltaInr > 0;
+    const volLostPct = Math.abs(sim.volumeUcImpactPct).toFixed(1);
 
     return {
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `Taking ${sprite2l.name} from ₹${sprite2l.shelfPrice} to ₹95 (+${sim.priceChangePct.toFixed(1)}% price) in ${effectiveFilters.state} loses ${volLostPct}% monthly volume (-${volLostLakh} lakh bottles, from ${sim.baseVolumeLakh.toFixed(1)} lakh to ${sim.simVolumeLakh.toFixed(1)} lakh). NSV ${nsvGrows ? `still grows by +${sim.nsvImpactPct.toFixed(1)}% (+₹${sim.nsvDeltaLakh.toFixed(1)} lakh)` : `does not grow — it dips by ${Math.abs(sim.nsvImpactPct).toFixed(1)}% (-₹${Math.abs(sim.nsvDeltaLakh).toFixed(1)} lakh, ₹${sim.baseNsvLakh.toFixed(1)}L → ₹${sim.simNsvLakh.toFixed(1)}L) because volume falls faster than the price increase`}. Indicative Gross Profit ${gpGrows ? `still grows by +${sim.gpImpactPct.toFixed(1)}% (+₹${sim.gpDeltaLakh.toFixed(1)} lakh, ₹${sim.baseGpLakh.toFixed(1)}L → ₹${sim.simGpLakh.toFixed(1)}L)` : `moves by ${sim.gpImpactPct.toFixed(1)}%`}, lifting GP margin by ${sim.marginImpactPts >= 0 ? '+' : ''}${sim.marginImpactPts.toFixed(1)} pts (${sim.baseMarginPct.toFixed(1)}% → ${sim.simMarginPct.toFixed(1)}%; ₹95 is the GP-best price).`,
+      text: `Taking ${sprite2l.name} from ₹${sprite2l.shelfPrice} to ₹95 (+${sim.priceChangePct.toFixed(1)}% price) in ${effectiveFilters.state} loses ${volLostPct}% monthly volume (${formatCompactNumber(sim.transactionDelta, true)} transactions / ${formatCompactNumber(sim.volumeUcDelta, true)} UC / ${formatCompactNumber(sim.volumePcDelta, true)} PC). GSV and NSV ${nsvGrows ? `grow by +${sim.nsvImpactPct.toFixed(1)}% (+${formatCompactCurrency(sim.nsvDeltaInr)})` : `dip by ${Math.abs(sim.nsvImpactPct).toFixed(1)}% (${formatCompactCurrency(sim.nsvDeltaInr, true)}, ${formatCompactCurrency(sim.baseNsvInr)} → ${formatCompactCurrency(sim.simNsvInr)}) because volume falls faster than the price increase`}. Bottler GP ${bottlerGpGrows ? `grows +${sim.bottlerGpImpactPct.toFixed(1)}% (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)}, Bottler GM% ${fmtSignPts(sim.bottlerGmImpactPts)})` : `moves ${fmtSignPct(sim.bottlerGpImpactPct)}`} and System GP ${systemGpGrows ? `grows +${sim.systemGpImpactPct.toFixed(1)}% (${formatCompactCurrency(sim.systemGpDeltaInr, true)}, System GM% ${fmtSignPts(sim.systemGmImpactPts)})` : `moves ${fmtSignPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)})`}.`,
       metaLine: `${effectiveFilters.state} · ${sprite2l.name} · Conjoint + sales history model (${sim.confidence} confidence)`,
-      highlights: [
-        {
-          label: 'Volume lost',
-          value: `${sim.volumeImpactPct.toFixed(1)}% (-${volLostLakh}L)`,
-          tone: 'negative',
-        },
-        {
-          label: 'NSV grows?',
-          value: `${nsvGrows ? 'Yes' : 'No'} (${sim.nsvImpactPct >= 0 ? '+' : ''}${sim.nsvImpactPct.toFixed(1)}%)`,
-          tone: nsvGrows ? 'positive' : 'negative',
-        },
-        {
-          label: 'GP grows?',
-          value: `${gpGrows ? 'Yes' : 'No'} (${sim.gpImpactPct >= 0 ? '+' : ''}${sim.gpImpactPct.toFixed(1)}%)`,
-          tone: gpGrows ? 'positive' : 'negative',
-        },
-        {
-          label: 'Margin impact',
-          value: `${sim.marginImpactPts >= 0 ? '+' : ''}${sim.marginImpactPts.toFixed(1)} pts`,
-          tone: sim.marginImpactPts >= 0 ? 'positive' : 'negative',
-        },
-      ],
+      highlights: buildSimulationKpiHighlights(sim),
       chart: buildSimulationChart(sim),
       table: {
         headers: [
@@ -436,36 +700,7 @@ export async function askJarvisAssistant(
           'Change',
           'Grows?',
         ],
-        rows: [
-          [
-            'Volume (lakh bottles)',
-            `${sim.baseVolumeLakh.toFixed(1)}`,
-            `${sim.simVolumeLakh.toFixed(1)}`,
-            `${sim.volumeImpactPct.toFixed(1)}% (-${volLostLakh}L)`,
-            'Loses volume',
-          ],
-          [
-            'NSV (₹ lakh)',
-            `₹${sim.baseNsvLakh.toFixed(1)}`,
-            `₹${sim.simNsvLakh.toFixed(1)}`,
-            `${sim.nsvImpactPct >= 0 ? '+' : ''}${sim.nsvImpactPct.toFixed(1)}% (${sim.nsvDeltaLakh >= 0 ? '+' : '-'}₹${Math.abs(sim.nsvDeltaLakh).toFixed(1)}L)`,
-            nsvGrows ? 'Yes' : 'No',
-          ],
-          [
-            'Gross profit* (₹ lakh)',
-            `₹${sim.baseGpLakh.toFixed(1)}`,
-            `₹${sim.simGpLakh.toFixed(1)}`,
-            `${sim.gpImpactPct >= 0 ? '+' : ''}${sim.gpImpactPct.toFixed(1)}% (${sim.gpDeltaLakh >= 0 ? '+' : '-'}₹${Math.abs(sim.gpDeltaLakh).toFixed(1)}L)`,
-            gpGrows ? 'Yes' : 'No',
-          ],
-          [
-            'GP margin (% NSV)',
-            `${sim.baseMarginPct.toFixed(1)}%`,
-            `${sim.simMarginPct.toFixed(1)}%`,
-            `${sim.marginImpactPts >= 0 ? '+' : ''}${sim.marginImpactPts.toFixed(1)} pts`,
-            sim.marginImpactPts > 0 ? 'Yes' : 'No',
-          ],
-        ],
+        rows: buildSimulationTableRows(sim, true),
       },
       followUps: [
         {
@@ -521,30 +756,9 @@ export async function askJarvisAssistant(
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `Moving ${targetSku.name} from ₹${sim.currentPrice} to ₹${sim.newPrice} (${sim.priceChangePct > 0 ? '+' : ''}${sim.priceChangePct}% price ${direction}) in ${effectiveFilters.state} shifts monthly volume by ${sim.volumeImpactPct > 0 ? '+' : ''}${sim.volumeImpactPct}% (${sim.volumeDeltaLakh > 0 ? '+' : ''}${sim.volumeDeltaLakh} lakh bottles) and NSV by ${sim.nsvImpactPct > 0 ? '+' : ''}${sim.nsvImpactPct}% (${sim.nsvDeltaLakh > 0 ? '+' : ''}₹${sim.nsvDeltaLakh} lakh). Indicative Gross Profit moves ${sim.gpImpactPct > 0 ? '+' : ''}${sim.gpImpactPct}% (${sim.gpDeltaLakh > 0 ? '+' : ''}₹${sim.gpDeltaLakh} lakh), shifting margin by ${sim.marginImpactPts > 0 ? '+' : ''}${sim.marginImpactPts} pts.`,
-      metaLine: `${effectiveFilters.state} · ${targetSku.name} · Base ${sim.baseVolumeLakh} lakh → Sim ${sim.simVolumeLakh} lakh`,
-      highlights: [
-        {
-          label: 'Volume impact',
-          value: `${sim.volumeImpactPct > 0 ? '+' : ''}${sim.volumeImpactPct}%`,
-          tone: sim.volumeImpactPct >= 0 ? 'positive' : 'negative',
-        },
-        {
-          label: 'NSV impact',
-          value: `${sim.nsvImpactPct > 0 ? '+' : ''}${sim.nsvImpactPct}%`,
-          tone: sim.nsvImpactPct >= 0 ? 'positive' : 'negative',
-        },
-        {
-          label: 'GP impact (indicative)',
-          value: `${sim.gpImpactPct > 0 ? '+' : ''}${sim.gpImpactPct}%`,
-          tone: sim.gpImpactPct >= 0 ? 'positive' : 'negative',
-        },
-        {
-          label: 'Margin impact',
-          value: `${sim.marginImpactPts > 0 ? '+' : ''}${sim.marginImpactPts} pts`,
-          tone: sim.marginImpactPts >= 0 ? 'positive' : 'negative',
-        },
-      ],
+      text: `Moving ${targetSku.name} from ₹${sim.currentPrice} to ₹${sim.newPrice} (${sim.priceChangePct > 0 ? '+' : ''}${sim.priceChangePct}% price ${direction}) in ${effectiveFilters.state} shifts monthly volume by ${fmtSignPct(sim.volumeUcImpactPct)} (${formatCompactNumber(sim.transactionDelta, true)} txns / ${formatCompactNumber(sim.volumeUcDelta, true)} UC / ${formatCompactNumber(sim.volumePcDelta, true)} PC). GSV moves ${fmtSignPct(sim.gsvImpactPct)} (${formatCompactCurrency(sim.gsvDeltaInr, true)}) and NSV moves ${fmtSignPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)}), while Bottler GP moves ${fmtSignPct(sim.bottlerGpImpactPct)} (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)}, GM ${fmtSignPts(sim.bottlerGmImpactPts)}) and System GP moves ${fmtSignPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)}, GM ${fmtSignPts(sim.systemGmImpactPts)}).`,
+      metaLine: `${effectiveFilters.state} · ${targetSku.name} · Base ${formatCompactNumber(sim.baseVolumeUc)} UC → Sim ${formatCompactNumber(sim.simVolumeUc)} UC`,
+      highlights: buildSimulationKpiHighlights(sim),
       chart: buildSimulationChart(sim),
       table: {
         headers: [
@@ -553,32 +767,7 @@ export async function askJarvisAssistant(
           `Simulated (₹${sim.newPrice})`,
           'Change',
         ],
-        rows: [
-          [
-            'Volume (lakh bottles)',
-            `${sim.baseVolumeLakh}`,
-            `${sim.simVolumeLakh}`,
-            `${sim.volumeImpactPct > 0 ? '+' : ''}${sim.volumeImpactPct}%`,
-          ],
-          [
-            'NSV (₹ lakh)',
-            `₹${sim.baseNsvLakh}`,
-            `₹${sim.simNsvLakh}`,
-            `${sim.nsvImpactPct > 0 ? '+' : ''}${sim.nsvImpactPct}%`,
-          ],
-          [
-            'Gross profit* (₹ lakh)',
-            `₹${sim.baseGpLakh}`,
-            `₹${sim.simGpLakh}`,
-            `${sim.gpImpactPct > 0 ? '+' : ''}${sim.gpImpactPct}%`,
-          ],
-          [
-            'GP margin (% NSV)',
-            `${sim.baseMarginPct}%`,
-            `${sim.simMarginPct}%`,
-            `${sim.marginImpactPts > 0 ? '+' : ''}${sim.marginImpactPts} pts`,
-          ],
-        ],
+        rows: buildSimulationTableRows(sim, false),
       },
       followUps: [
         {
@@ -614,24 +803,8 @@ export async function askJarvisAssistant(
       sender: 'jarvis',
       timestamp: nowTime(),
       text: `In ${filters.state} (${filters.category} · ${filters.packType === 'All' ? 'All packs' : filters.packType}), ${top3[0].name} is the most price-sensitive pack (recommended elasticity ${top3[0].recommendedElasticity}), followed by ${top3[1]?.name ?? 'N/A'} (${top3[1]?.recommendedElasticity ?? ''}) and ${top3[2]?.name ?? 'N/A'} (${top3[2]?.recommendedElasticity ?? ''}). Across the portfolio, 600 - 750 ml packs show sharper price sensitivity than 2 L take-home packs such as ${least.name} (${least.recommendedElasticity}).`,
-      metaLine: `${filters.state} · Ranked by blended Sales + Conjoint Survey elasticity`,
-      highlights: [
-        {
-          label: 'Most sensitive',
-          value: `${top3[0].name} (${top3[0].recommendedElasticity})`,
-          tone: 'negative',
-        },
-        {
-          label: 'Least sensitive',
-          value: `${least.name} (${least.recommendedElasticity})`,
-          tone: 'positive',
-        },
-        {
-          label: 'SKUs in scope',
-          value: `${pool.length} packs`,
-          tone: 'neutral',
-        },
-      ],
+      metaLine: `${filters.state} · Ranked by blended Sales + Conjoint Survey elasticity · Baseline KPIs shown for ${pool.length} packs in scope`,
+      highlights: buildPortfolioBaselineKpis(pool),
       table: {
         headers: [
           'SKU',
@@ -699,24 +872,8 @@ export async function askJarvisAssistant(
       sender: 'jarvis',
       timestamp: nowTime(),
       text: `Across ${filters.state} (${filters.category}), ${topRecruiter.name} leads household reach at ${topRecruiter.hhpNielsen.hhPenetrationPct}% HHP penetration, while ${topRepeat.name} drives the strongest loyalty (${topRepeat.hhpNielsen.repeatRatePct}% repeat rate) with relatively low price sensitivity (${topRepeat.recommendedElasticity}). In Nielsen retail audit, 750ml PET packs carry highest value share while ${highestOos.name} shows the highest store out-of-stock at ${highestOos.hhpNielsen.oosPct}% (illustrative HHP & Nielsen placeholders).`,
-      metaLine: `${filters.state} · HHP Household Panel & Nielsen Retail Audit (illustrative)`,
-      highlights: [
-        {
-          label: 'Top HH reach',
-          value: `${topRecruiter.name} (${topRecruiter.hhpNielsen.hhPenetrationPct}%)`,
-          tone: 'positive',
-        },
-        {
-          label: 'Highest repeat',
-          value: `${topRepeat.name} (${topRepeat.hhpNielsen.repeatRatePct}%)`,
-          tone: 'positive',
-        },
-        {
-          label: 'Watchout OOS',
-          value: `${highestOos.name} (${highestOos.hhpNielsen.oosPct}%)`,
-          tone: 'negative',
-        },
-      ],
+      metaLine: `${filters.state} · HHP Household Panel & Nielsen Retail Audit · Baseline KPIs for ${pool.length} packs in scope`,
+      highlights: buildPortfolioBaselineKpis(pool),
       table: {
         headers: [
           'SKU',
@@ -775,16 +932,24 @@ export async function askJarvisAssistant(
         b.curvePoints.find((p) => p.price === b.gpBestPrice)?.gpPct ?? 0;
       return bBest - aBest;
     })[0];
-    const gpBestGain =
-      gpUpside.curvePoints.find((p) => p.price === gpUpside.gpBestPrice)
-        ?.gpPct ?? 0;
+    const upsideSim = await runPriceSimulation(
+      effectiveFilters,
+      gpUpside.id,
+      gpUpside.gpBestPrice
+    );
+    const isUpsideQuery = questionId === 'q-ladder-3' || q.includes('upside');
 
     return {
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `In ${filters.state}, the ₹/litre price ladder steps cleanly down as pack size increases across 600 - 750 ml and 2 L: 600ml sits at ₹63/L, 750ml at ₹53/L (-16% per litre), and 2 L at ₹45/L (-15% vs 750ml). For Gross Profit expansion, ${gpUpside.name} shows the strongest upside (+${gpBestGain}% GP at ₹${gpUpside.gpBestPrice}, +₹${gpUpside.opportunityValueLakh} lakh indicative opportunity).`,
-      metaLine: `${filters.state} · Pack-Price Ladder (600 - 750 ml & 2 L) & Conjoint Optimization`,
+      text: `In ${filters.state}, the ₹/litre price ladder steps cleanly down as pack size increases across 600 - 750 ml and 2 L: 600ml sits at ₹63/L, 750ml at ₹53/L (-16% per litre), and 2 L at ₹45/L (-15% vs 750ml). For Gross Profit expansion, ${gpUpside.name} shows the strongest upside (+${upsideSim.bottlerGpImpactPct.toFixed(1)}% Bottler GP / ${formatCompactCurrency(upsideSim.bottlerGpDeltaInr, true)} and ${fmtSignPct(upsideSim.systemGpImpactPct)} System GP at ₹${gpUpside.gpBestPrice}).`,
+      metaLine: isUpsideQuery
+        ? `${filters.state} · Top GP-upside scenario: ${gpUpside.name} ₹${gpUpside.shelfPrice} → ₹${gpUpside.gpBestPrice}`
+        : `${filters.state} · Pack-Price Ladder (600 - 750 ml & 2 L) · Baseline KPIs for ${pool.length} packs in scope`,
+      highlights: isUpsideQuery
+        ? buildSimulationKpiHighlights(upsideSim)
+        : buildPortfolioBaselineKpis(pool),
       table: {
         headers: [
           'Pack format',
@@ -819,22 +984,15 @@ export async function askJarvisAssistant(
 
   // Fallback intelligent summary
   const defaultSku = mentionedSku ?? pool[0];
+  const baseSim = computeSimulation(defaultSku, defaultSku.shelfPrice);
+  const upsideSim = computeSimulation(defaultSku, defaultSku.gpBestPrice);
   return {
     id: `msg-${Date.now()}`,
     sender: 'jarvis',
     timestamp: nowTime(),
-    text: `Here is the RGM read for ${defaultSku.name} in ${filters.state} (${filters.category}): current shelf price is ₹${defaultSku.shelfPrice} (₹${defaultSku.pricePerLitre}/L) with blended elasticity of ${defaultSku.recommendedElasticity} (${defaultSku.agreement} agreement between Sales history ${defaultSku.salesReadElasticity} and Conjoint survey ${defaultSku.surveyReadElasticity}). NSV peaks at ₹${defaultSku.nsvBestPrice} while indicative Gross Profit peaks at ₹${defaultSku.gpBestPrice} (+₹${defaultSku.opportunityValueLakh} lakh upside).`,
-    metaLine: `${filters.state} · ${defaultSku.name} · Base ${defaultSku.baseVolumeLakh} lakh bottles/mo`,
-    highlights: [
-      { label: 'Today price', value: `₹${defaultSku.shelfPrice}`, tone: 'neutral' },
-      { label: 'NSV-best', value: `₹${defaultSku.nsvBestPrice}`, tone: 'positive' },
-      { label: 'GP-best', value: `₹${defaultSku.gpBestPrice}`, tone: 'positive' },
-      {
-        label: 'HHP penetration',
-        value: `${defaultSku.hhpNielsen.hhPenetrationPct}%`,
-        tone: 'neutral',
-      },
-    ],
+    text: `Here is the RGM read for ${defaultSku.name} in ${filters.state} (${filters.category}): current shelf price is ₹${defaultSku.shelfPrice} (₹${defaultSku.pricePerLitre}/L) with blended elasticity of ${defaultSku.recommendedElasticity} (${defaultSku.agreement} agreement between Sales history ${defaultSku.salesReadElasticity} and Conjoint survey ${defaultSku.surveyReadElasticity}). NSV peaks at ₹${defaultSku.nsvBestPrice} while Bottler GP peaks at ₹${defaultSku.gpBestPrice} (${formatCompactCurrency(upsideSim.bottlerGpDeltaInr, true)} / mo).`,
+    metaLine: `${filters.state} · ${defaultSku.name} · Base ${formatCompactNumber(baseSim.baseTransactions)} txns (${formatCompactNumber(baseSim.baseVolumeUc)} UC) / mo`,
+    highlights: buildPortfolioBaselineKpis([defaultSku]),
     followUps: [
       {
         label: `Simulate ${defaultSku.name} at ₹${defaultSku.nsvBestPrice} in Price Simulator`,

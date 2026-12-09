@@ -125,6 +125,26 @@ export interface WaterfallStep {
   type: 'total' | 'negative' | 'positive';
 }
 
+export type VolumeSourcingSectionKey = 'internal' | 'competition' | 'category';
+
+export interface VolumeSourcingSkuItem {
+  skuName: string;
+  packOrSegment: string;
+  pct: number;
+  transactions: number;
+  volumeUc: number;
+}
+
+export interface VolumeSourcingSection {
+  key: VolumeSourcingSectionKey;
+  title: string;
+  pct: number;
+  transactions: number;
+  volumeUc: number;
+  tone: 'own' | 'competitor' | 'new';
+  skus: VolumeSourcingSkuItem[];
+}
+
 export interface SimulationResult {
   sku: SkuRecord;
   currentPrice: number;
@@ -148,6 +168,57 @@ export interface SimulationResult {
   marginImpactPts: number;
   baseMarginPct: number;
   simMarginPct: number;
+
+  // 9 Simulator KPIs in raw units (for strict B/M/K formatting)
+  baseTransactions: number;
+  simTransactions: number;
+  lyTransactions: number;
+  transactionDelta: number;
+  transactionImpactPct: number;
+
+  baseVolumeUc: number;
+  simVolumeUc: number;
+  lyVolumeUc: number;
+  volumeUcDelta: number;
+  volumeUcImpactPct: number;
+
+  baseVolumePc: number;
+  simVolumePc: number;
+  lyVolumePc: number;
+  volumePcDelta: number;
+  volumePcImpactPct: number;
+
+  baseGsvInr: number;
+  simGsvInr: number;
+  lyGsvInr: number;
+  gsvDeltaInr: number;
+  gsvImpactPct: number;
+
+  baseNsvInr: number;
+  simNsvInr: number;
+  lyNsvInr: number;
+  nsvDeltaInr: number;
+
+  baseBottlerGpInr: number;
+  simBottlerGpInr: number;
+  lyBottlerGpInr: number;
+  bottlerGpDeltaInr: number;
+  bottlerGpImpactPct: number;
+
+  baseBottlerGmPct: number;
+  simBottlerGmPct: number;
+  bottlerGmImpactPts: number;
+
+  baseSystemGpInr: number;
+  simSystemGpInr: number;
+  lySystemGpInr: number;
+  systemGpDeltaInr: number;
+  systemGpImpactPct: number;
+
+  baseSystemGmPct: number;
+  simSystemGmPct: number;
+  systemGmImpactPts: number;
+
   salesReadVolPct: number;
   surveyReadVolPct: number;
   recommendedVolPct: number;
@@ -158,9 +229,12 @@ export interface SimulationResult {
   confidenceNote: string;
   skuWaterfall: WaterfallStep[];
   portfolioWaterfall: WaterfallStep[];
+  skuWaterfallInr: WaterfallStep[];
+  portfolioWaterfallInr: WaterfallStep[];
   volumeSourceTitle: string;
   volumeSourceSubtitle: string;
   volumeSources: SourceOfVolumeItem[];
+  volumeSourcingSections: VolumeSourcingSection[];
   curvePoints: PriceCurvePoint[];
   nsvBestPrice: number;
   gpBestPrice: number;
@@ -185,6 +259,13 @@ export interface SavedScenario {
   marginImpactPts: number;
   simNsvLakh: number;
   simGpLakh: number;
+  simTransactions?: number;
+  simVolumeUc?: number;
+  simGsvInr?: number;
+  simNsvInr?: number;
+  simBottlerGpInr?: number;
+  simSystemGpInr?: number;
+  systemGpImpactPct?: number;
   confidence: AgreementLevel;
 }
 
@@ -248,6 +329,8 @@ export interface ChatMessage {
   highlights?: {
     label: string;
     value: string;
+    subtext?: string;
+    detail?: string;
     tone?: 'positive' | 'negative' | 'neutral';
   }[];
   chart?: ChatComparisonChart;

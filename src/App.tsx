@@ -36,7 +36,7 @@ export default function App() {
 
   // Lifted assistant state so conversations persist seamlessly across tab switches
   const [assistantObjectiveId, setAssistantObjectiveId] =
-    useState<string>('price-affordability');
+    useState<string>('price affordability');
   const [assistantMessages, setAssistantMessages] = useState<ChatMessage[]>([]);
 
   useEffect(() => {

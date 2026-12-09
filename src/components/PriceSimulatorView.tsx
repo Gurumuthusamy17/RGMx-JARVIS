@@ -4,31 +4,28 @@ import {
   Info,
   Lock,
   Play,
-  Plus,
-  Trash2,
 } from 'lucide-react';
 import {
-  clearSavedScenarios,
-  deleteScenario,
   fetchQuickScenarios,
   fetchSkus,
-  listSavedScenarios,
   runPriceSimulation,
-  saveScenario,
   snapToTestedPrice,
 } from '../services/mockApi';
 import { getDefaultScenarioPrice } from '../services/simulationEngine';
 import {
   GlobalFilters,
   QuickScenarioPreset,
-  SavedScenario,
   SimulationResult,
   SkuRecord,
 } from '../types/rgm';
 import {
+  formatCompactCurrency,
+  formatCompactNumber,
+} from '../utils/formatters';
+import {
   BaseVsSimulatedChart,
   GrossProfitWaterfallChart,
-  PriceCurveChart,
+  VolumeSourcingBarChart,
 } from './SimulatorCharts';
 
 interface PriceSimulatorViewProps {
@@ -59,24 +56,11 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [appliedFilters, setAppliedFilters] = useState<GlobalFilters>(filters);
   const [isSimulating, setIsSimulating] = useState(false);
-  const [waterfallMode, setWaterfallMode] = useState<'sku' | 'portfolio'>('sku');
-  const [savedScenarios, setSavedScenarios] = useState<SavedScenario[]>([]);
 
   const hasInitializedRef = useRef(false);
 
   const pendingSku: SkuRecord | undefined =
     scopedSkus.find((s) => s.id === pendingSkuId) ?? scopedSkus[0];
-
-  // Load persisted scenarios once on mount
-  useEffect(() => {
-    let cancelled = false;
-    listSavedScenarios().then((items) => {
-      if (!cancelled) setSavedScenarios(items);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // Load category quick scenarios via API
   useEffect(() => {
@@ -167,12 +151,6 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     setPendingPrice(snapped);
   };
 
-  // Stage saved scenario into left panel — simulation screen waits for "Run Simulation"
-  const handleStageSavedScenario = (sc: SavedScenario) => {
-    setPendingSkuId(sc.skuId);
-    setPendingPrice(sc.newPrice);
-  };
-
   // ONLY trigger simulation result update when user clicks Run Simulation
   const handleRunSimulation = () => {
     setIsSimulating(true);
@@ -184,41 +162,14 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     });
   };
 
-  const handleSaveScenario = async () => {
-    const next = await saveScenario(simResult);
-    setSavedScenarios(next);
-  };
-
-  const handleDeleteScenario = async (id: string) => {
-    const next = await deleteScenario(id);
-    setSavedScenarios(next);
-  };
-
-  const handleClearScenarios = async () => {
-    const next = await clearSavedScenarios();
-    setSavedScenarios(next);
-  };
-
-  const isAlreadySaved = savedScenarios.some(
-    (s) =>
-      s.skuId === simResult.sku.id &&
-      s.newPrice === simResult.newPrice &&
-      s.state === simResult.sku.state
-  );
-
   const fmtSignPct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
 
-  const waterfallSteps =
-    waterfallMode === 'sku'
-      ? simResult.skuWaterfall
-      : simResult.portfolioWaterfall;
+  const toneClass = (val: number) =>
+    val > 0 ? 'text-[#15803D]' : val < 0 ? 'text-[#DC2626]' : 'text-[#6B7280]';
 
-  const confidenceBadgeStyle =
-    simResult.confidence === 'High'
-      ? 'bg-[#ECFDF3] text-[#15803D] border-[#BBF7D0]'
-      : simResult.confidence === 'Medium'
-        ? 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]'
-        : 'bg-[#FEE2E2] text-[#B91C1C] border-[#FECACA]';
+  const waterfallSteps = simResult.skuWaterfallInr;
+
+  const isVolumeLoss = simResult.transactionDelta < 0;
 
   return (
     <div className="max-w-[1360px] mx-auto px-6 py-5">
@@ -351,22 +302,6 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>Run Simulation</span>
             </button>
-
-            <button
-              type="button"
-              onClick={handleSaveScenario}
-              disabled={savedScenarios.length >= 3 || isAlreadySaved}
-              className="w-full bg-white hover:bg-gray-50 disabled:opacity-50 border border-gray-300 text-gray-700 font-medium text-[11.5px] py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>
-                {isAlreadySaved
-                  ? 'Scenario saved'
-                  : savedScenarios.length >= 3
-                    ? 'Max 3 scenarios saved'
-                    : 'Save scenario for comparison'}
-              </span>
-            </button>
           </div>
 
           {/* Quick Scenarios */}
@@ -418,145 +353,270 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
               Confidence: {simResult.confidence}
             </span>
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-600 border border-gray-200">
-              {simResult.sku.state} · per average month
+              {simResult.sku.state} · per average month · Values in B / M / K
             </span>
           </div>
 
-          {/* 4 KPI Cards Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-            {/* Volume impact */}
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
+          {/* KPI Row 1: Transaction, Volume UC, Volume PC, GSV, NSV */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {/* 1. Transaction */}
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
               <div className="text-[11px] text-gray-500 font-medium">
-                Volume impact
+                Transaction
               </div>
               <div
-                className={`text-[24px] font-bold tabular-nums leading-tight mt-1 ${
-                  simResult.volumeImpactPct >= 0
-                    ? 'text-[#15803D]'
-                    : 'text-[#DC2626]'
-                }`}
+                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.transactionImpactPct)}`}
               >
-                {fmtSignPct(simResult.volumeImpactPct)}
+                {fmtSignPct(simResult.transactionImpactPct)}
               </div>
               <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {simResult.volumeDeltaLakh > 0 ? '+' : ''}
-                {simResult.volumeDeltaLakh.toFixed(1)} lakh bottles
+                {formatCompactNumber(simResult.transactionDelta, true)} txns
               </div>
-              <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
+              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
                 <div className="text-gray-400">
-                  Base Scenario{' '}
+                  Base{' '}
                   <span className="text-gray-600 font-medium">
-                    {simResult.baseVolumeLakh.toFixed(1)} lakh bottles
+                    {formatCompactNumber(simResult.baseTransactions)}
                   </span>
                 </div>
                 <div className="text-gray-700">
-                  Simulated Scenario{' '}
+                  Simulated{' '}
                   <span className="font-semibold">
-                    {simResult.simVolumeLakh.toFixed(1)} lakh bottles
+                    {formatCompactNumber(simResult.simTransactions)}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* NSV impact */}
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
+            {/* 2. Volume UC */}
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
               <div className="text-[11px] text-gray-500 font-medium">
-                NSV impact
+                Volume UC
               </div>
               <div
-                className={`text-[24px] font-bold tabular-nums leading-tight mt-1 ${
-                  simResult.nsvImpactPct >= 0
-                    ? 'text-[#15803D]'
-                    : 'text-[#DC2626]'
-                }`}
+                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.volumeUcImpactPct)}`}
+              >
+                {fmtSignPct(simResult.volumeUcImpactPct)}
+              </div>
+              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
+                {formatCompactNumber(simResult.volumeUcDelta, true)} UC
+              </div>
+              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
+                <div className="text-gray-400">
+                  Base{' '}
+                  <span className="text-gray-600 font-medium">
+                    {formatCompactNumber(simResult.baseVolumeUc)} UC
+                  </span>
+                </div>
+                <div className="text-gray-700">
+                  Simulated{' '}
+                  <span className="font-semibold">
+                    {formatCompactNumber(simResult.simVolumeUc)} UC
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Volume PC */}
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
+              <div className="text-[11px] text-gray-500 font-medium">
+                Volume PC
+              </div>
+              <div
+                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.volumePcImpactPct)}`}
+              >
+                {fmtSignPct(simResult.volumePcImpactPct)}
+              </div>
+              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
+                {formatCompactNumber(simResult.volumePcDelta, true)} PC
+              </div>
+              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
+                <div className="text-gray-400">
+                  Base{' '}
+                  <span className="text-gray-600 font-medium">
+                    {formatCompactNumber(simResult.baseVolumePc)} PC
+                  </span>
+                </div>
+                <div className="text-gray-700">
+                  Simulated{' '}
+                  <span className="font-semibold">
+                    {formatCompactNumber(simResult.simVolumePc)} PC
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* 4. GSV */}
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
+              <div className="text-[11px] text-gray-500 font-medium">GSV</div>
+              <div
+                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.gsvImpactPct)}`}
+              >
+                {fmtSignPct(simResult.gsvImpactPct)}
+              </div>
+              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
+                {formatCompactCurrency(simResult.gsvDeltaInr, true)}
+              </div>
+              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
+                <div className="text-gray-400">
+                  Base{' '}
+                  <span className="text-gray-600 font-medium">
+                    {formatCompactCurrency(simResult.baseGsvInr)}
+                  </span>
+                </div>
+                <div className="text-gray-700">
+                  Simulated{' '}
+                  <span className="font-semibold">
+                    {formatCompactCurrency(simResult.simGsvInr)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* 5. NSV */}
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
+              <div className="text-[11px] text-gray-500 font-medium">NSV</div>
+              <div
+                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.nsvImpactPct)}`}
               >
                 {fmtSignPct(simResult.nsvImpactPct)}
               </div>
               <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {simResult.nsvDeltaLakh > 0 ? '+' : ''}
-                {simResult.nsvDeltaLakh < 0 ? '-' : ''}₹
-                {Math.abs(simResult.nsvDeltaLakh).toFixed(1)} lakh
+                {formatCompactCurrency(simResult.nsvDeltaInr, true)}
               </div>
-              <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
+              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
                 <div className="text-gray-400">
-                  Base Scenario{' '}
+                  Base{' '}
                   <span className="text-gray-600 font-medium">
-                    ₹{simResult.baseNsvLakh.toFixed(1)} lakh
+                    {formatCompactCurrency(simResult.baseNsvInr)}
                   </span>
                 </div>
                 <div className="text-gray-700">
-                  Simulated Scenario{' '}
+                  Simulated{' '}
                   <span className="font-semibold">
-                    ₹{simResult.simNsvLakh.toFixed(1)} lakh
+                    {formatCompactCurrency(simResult.simNsvInr)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* KPI Row 2: Bottler GP, Bottler GM%, System GP, System GM% */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {/* 6. Bottler GP */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] text-gray-500 font-medium">
+                Bottler GP
+              </div>
+              <div
+                className={`text-[22px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.bottlerGpImpactPct)}`}
+              >
+                {fmtSignPct(simResult.bottlerGpImpactPct)}
+              </div>
+              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
+                {formatCompactCurrency(simResult.bottlerGpDeltaInr, true)}
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
+                <div className="text-gray-400">
+                  Base{' '}
+                  <span className="text-gray-600 font-medium">
+                    {formatCompactCurrency(simResult.baseBottlerGpInr)}
+                  </span>
+                </div>
+                <div className="text-gray-700">
+                  Simulated{' '}
+                  <span className="font-semibold">
+                    {formatCompactCurrency(simResult.simBottlerGpInr)}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Gross profit impact */}
+            {/* 7. Bottler GM% */}
             <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
               <div className="text-[11px] text-gray-500 font-medium">
-                Gross profit impact
+                Bottler GM%
               </div>
               <div
-                className={`text-[24px] font-bold tabular-nums leading-tight mt-1 ${
-                  simResult.gpImpactPct > 0
-                    ? 'text-[#15803D]'
-                    : simResult.gpImpactPct < 0
-                      ? 'text-[#DC2626]'
-                      : 'text-[#6B7280]'
-                }`}
+                className={`text-[22px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.bottlerGmImpactPts)}`}
               >
-                {fmtSignPct(simResult.gpImpactPct)}
+                {simResult.bottlerGmImpactPts > 0 ? '+' : ''}
+                {simResult.bottlerGmImpactPts.toFixed(1)} pts
               </div>
-              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {simResult.gpDeltaLakh >= 0 ? '+' : '-'}₹
-                {Math.abs(simResult.gpDeltaLakh).toFixed(1)} lakh
+              <div className="text-[11px] text-gray-500 mt-0.5">
+                Bottler GP as % of NSV
               </div>
               <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
                 <div className="text-gray-400">
-                  Base Scenario ₹{simResult.baseGpLakh.toFixed(1)} lakh
+                  Base{' '}
+                  <span className="text-gray-600 font-medium">
+                    {simResult.baseBottlerGmPct.toFixed(1)}%
+                  </span>
                 </div>
-                <div className="text-gray-500">
-                  Simulated Scenario ₹{simResult.simGpLakh.toFixed(1)} lakh
-                </div>
-                <div className="flex items-center gap-1 text-[9.5px] text-amber-700 pt-1">
-                  <Lock className="w-2.5 h-2.5 shrink-0" />
-                  <span>Indicative · subject to P&amp;L data</span>
+                <div className="text-gray-700">
+                  Simulated{' '}
+                  <span className="font-semibold">
+                    {simResult.simBottlerGmPct.toFixed(1)}%
+                  </span>
                 </div>
               </div>
             </div>
 
-            {/* Margin impact */}
+            {/* 8. System GP */}
             <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
               <div className="text-[11px] text-gray-500 font-medium">
-                Margin impact
+                System GP
               </div>
               <div
-                className={`text-[24px] font-bold tabular-nums leading-tight mt-1 ${
-                  simResult.marginImpactPts > 0
-                    ? 'text-[#15803D]'
-                    : simResult.marginImpactPts < 0
-                      ? 'text-[#DC2626]'
-                      : 'text-[#6B7280]'
-                }`}
+                className={`text-[22px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.systemGpImpactPct)}`}
               >
-                {simResult.marginImpactPts > 0 ? '+' : ''}
-                {simResult.marginImpactPts.toFixed(1)} pts
+                {fmtSignPct(simResult.systemGpImpactPct)}
               </div>
-              <div className="text-[11px] text-gray-500 mt-0.5">
-                GP as % of NSV
+              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
+                {formatCompactCurrency(simResult.systemGpDeltaInr, true)}
               </div>
               <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
                 <div className="text-gray-400">
-                  Base Scenario {simResult.baseMarginPct.toFixed(1)}%
+                  Base{' '}
+                  <span className="text-gray-600 font-medium">
+                    {formatCompactCurrency(simResult.baseSystemGpInr)}
+                  </span>
                 </div>
-                <div className="text-gray-500">
-                  Simulated Scenario {simResult.simMarginPct.toFixed(1)}%
+                <div className="text-gray-700">
+                  Simulated{' '}
+                  <span className="font-semibold">
+                    {formatCompactCurrency(simResult.simSystemGpInr)}
+                  </span>
                 </div>
-                <div className="flex items-center gap-1 text-[9.5px] text-amber-700 pt-1">
-                  <Lock className="w-2.5 h-2.5 shrink-0" />
-                  <span>Indicative · subject to P&amp;L data</span>
+              </div>
+            </div>
+
+            {/* 9. System GM% */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] text-gray-500 font-medium">
+                System GM%
+              </div>
+              <div
+                className={`text-[22px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.systemGmImpactPts)}`}
+              >
+                {simResult.systemGmImpactPts > 0 ? '+' : ''}
+                {simResult.systemGmImpactPts.toFixed(1)} pts
+              </div>
+              <div className="text-[11px] text-gray-500 mt-0.5">
+                System GP as % of NSV
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
+                <div className="text-gray-400">
+                  Base{' '}
+                  <span className="text-gray-600 font-medium">
+                    {simResult.baseSystemGmPct.toFixed(1)}%
+                  </span>
+                </div>
+                <div className="text-gray-700">
+                  Simulated{' '}
+                  <span className="font-semibold">
+                    {simResult.simSystemGmPct.toFixed(1)}%
+                  </span>
                 </div>
               </div>
             </div>
@@ -576,301 +636,112 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
             </div>
 
             <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-[13.5px] font-bold text-[#111827]">
-                    Gross profit waterfall
-                  </h3>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                    Indicative · subject to P&amp;L data
-                  </span>
-                </div>
-                <div className="inline-flex items-center bg-gray-100 rounded-md p-0.5 border border-gray-200">
-                  <button
-                    type="button"
-                    onClick={() => setWaterfallMode('sku')}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded-[4px] transition-colors cursor-pointer ${
-                      waterfallMode === 'sku'
-                        ? 'bg-[#1E1E22] text-white'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    SKU
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWaterfallMode('portfolio')}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded-[4px] transition-colors cursor-pointer ${
-                      waterfallMode === 'portfolio'
-                        ? 'bg-[#1E1E22] text-white'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    Portfolio
-                  </button>
-                </div>
-              </div>
+              <h3 className="text-[13.5px] font-bold text-[#111827]">
+                Gross profit waterfall
+              </h3>
               <p className="text-[11px] text-gray-500 mt-0.5 mb-2">
-                {waterfallMode === 'sku'
-                  ? `${simResult.sku.name} · how the price change moves gross profit`
-                  : `${simResult.sku.name} · includes own-SKU switching mix across portfolio`}
+                {simResult.sku.name} · how the price change moves Bottler GP
               </p>
               <GrossProfitWaterfallChart steps={waterfallSteps} />
             </div>
           </div>
 
-          {/* Row 3: Two reads + Where does volume come from */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-              <h3 className="text-[13.5px] font-bold text-[#111827]">
-                Two reads, one recommended answer
-              </h3>
-              <p className="text-[11px] text-gray-500 mt-0.5 mb-3">
-                Sales history (what shoppers did) vs survey (what shoppers choose).
-              </p>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-gray-200 bg-gray-50/70">
-                      <th className="py-2 px-2.5 text-[10.5px] font-medium text-gray-500" />
-                      <th className="py-2 px-2.5 text-[10.5px] font-medium text-gray-500 text-right">
-                        Sales read
-                      </th>
-                      <th className="py-2 px-2.5 text-[10.5px] font-medium text-gray-500 text-right">
-                        Survey read
-                      </th>
-                      <th className="py-2 px-2.5 text-[10.5px] font-medium text-gray-500 text-right">
-                        Recommended
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="border-b border-gray-100">
-                      <td className="py-2.5 px-2.5 text-[12px] text-gray-700 font-medium">
-                        Volume
-                      </td>
-                      <td className="py-2.5 px-2.5 text-[12px] text-gray-700 text-right tabular-nums">
-                        {fmtSignPct(simResult.salesReadVolPct)}
-                      </td>
-                      <td className="py-2.5 px-2.5 text-[12px] text-gray-700 text-right tabular-nums">
-                        {fmtSignPct(simResult.surveyReadVolPct)}
-                      </td>
-                      <td
-                        className={`py-2.5 px-2.5 text-[12px] font-bold text-right tabular-nums ${
-                          simResult.recommendedVolPct >= 0
-                            ? 'text-[#15803D]'
-                            : 'text-[#DC2626]'
-                        }`}
-                      >
-                        {fmtSignPct(simResult.recommendedVolPct)}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-2.5 text-[12px] text-gray-700 font-medium">
-                        Elasticity at today&apos;s price
-                      </td>
-                      <td className="py-2.5 px-2.5 text-[12px] text-gray-700 text-right tabular-nums">
-                        {simResult.salesReadElasticity.toFixed(2)}
-                      </td>
-                      <td className="py-2.5 px-2.5 text-[12px] text-gray-700 text-right tabular-nums">
-                        {simResult.surveyReadElasticity.toFixed(2)}
-                      </td>
-                      <td className="py-2.5 px-2.5 text-[12px] font-bold text-[#111827] text-right tabular-nums">
-                        {simResult.recommendedElasticity.toFixed(2)}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center gap-2 text-[11px]">
-                <span className="text-gray-500">Confidence</span>
-                <span
-                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold border ${confidenceBadgeStyle}`}
-                >
-                  {simResult.confidence}
-                </span>
-                <span className="text-gray-500">{simResult.confidenceNote}</span>
-              </div>
-            </div>
-
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
+          {/* Row 3: Where does the extra volume come from? (100% Bar Chart + 3 Section Descending SKU Tables) */}
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-4">
+            <div>
               <h3 className="text-[13.5px] font-bold text-[#111827]">
                 {simResult.volumeSourceTitle}
               </h3>
-              <p className="text-[11px] text-gray-500 mt-0.5 mb-3.5">
+              <p className="text-[11px] text-gray-500 mt-0.5">
                 {simResult.volumeSourceSubtitle}
               </p>
-
-              <div className="space-y-2.5">
-                {simResult.volumeSources.map((src) => {
-                  const barColor =
-                    src.tone === 'competitor'
-                      ? 'bg-[#1F242D]'
-                      : src.tone === 'own'
-                        ? 'bg-[#E11923]'
-                        : 'bg-[#9CA3AF]';
-
-                  return (
-                    <div
-                      key={src.label}
-                      className="grid grid-cols-[140px_1fr_108px] items-center gap-2.5 text-[11px]"
-                    >
-                      <span className="text-right text-gray-600 truncate">
-                        {src.label}
-                      </span>
-                      <div className="h-3.5 bg-gray-100 rounded-[3px] overflow-hidden">
-                        <div
-                          className={`h-full rounded-[3px] transition-all duration-300 ${barColor}`}
-                          style={{ width: `${Math.min(100, src.pct * 1.9)}%` }}
-                        />
-                      </div>
-                      <span className="text-gray-700 font-medium tabular-nums whitespace-nowrap">
-                        {src.pct}% · {src.volumeLakh.toFixed(1)} lakh bottles
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Row 4: Price curve across the tested range */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-            <h3 className="text-[13.5px] font-bold text-[#111827]">
-              Price curve across the tested range
-            </h3>
-            <p className="text-[11px] text-gray-500 mt-0.5 mb-3">
-              Change vs today for every price point. Diamonds mark the NSV-best and GP-best prices; the red dot is your scenario.
-            </p>
-            <PriceCurveChart sim={simResult} />
-          </div>
-
-          {/* Row 5: Scenario comparison */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-[13.5px] font-bold text-[#111827]">
-                  Scenario comparison
-                </h3>
-                <p className="text-[11px] text-gray-500 mt-0.5">
-                  Save up to 3 scenarios to compare them side by side.
-                </p>
-              </div>
-              {savedScenarios.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleClearScenarios}
-                  className="text-[11px] text-gray-500 hover:text-gray-800 border border-gray-200 rounded-md px-2.5 py-1 cursor-pointer"
-                >
-                  Clear all
-                </button>
-              )}
             </div>
 
-            {savedScenarios.length === 0 ? (
-              <p className="text-[11.5px] text-gray-400 mt-3">
-                No saved scenarios yet. Run a simulation and click &quot;Save scenario&quot;.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3.5">
-                {savedScenarios.map((sc) => (
+            <VolumeSourcingBarChart
+              sections={simResult.volumeSourcingSections}
+              isLoss={isVolumeLoss}
+            />
+
+            {/* 3 Breakdown Sections with Descending SKU Tables */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 pt-2 border-t border-gray-100">
+              {simResult.volumeSourcingSections.map((sec) => {
+                const headerAccent =
+                  sec.tone === 'own'
+                    ? 'text-[#B91C1C]'
+                    : sec.tone === 'competitor'
+                      ? 'text-[#111827]'
+                      : 'text-gray-700';
+                const signPrefix =
+                  simResult.transactionDelta === 0
+                    ? ''
+                    : isVolumeLoss
+                      ? '-'
+                      : '+';
+
+                return (
                   <div
-                    key={sc.id}
-                    className="bg-[#FAFAFB] border border-gray-200 rounded-lg p-3 flex flex-col justify-between"
+                    key={sec.key}
+                    className="bg-[#FAFAFB] border border-gray-200 rounded-lg overflow-hidden flex flex-col"
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-[12px] font-bold text-[#111827]">
-                            {sc.skuName}
-                          </div>
-                          <div className="text-[11px] text-gray-500 tabular-nums">
-                            {sc.state} · ₹{sc.currentPrice} → ₹{sc.newPrice} (
-                            {sc.priceChangePct > 0 ? '+' : ''}
-                            {sc.priceChangePct}%)
-                          </div>
-                          <div className="text-[10px] text-gray-400 tabular-nums mt-0.5">
-                            {sc.version} · {sc.createdAt}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${sc.skuName} scenario`}
-                          onClick={() => handleDeleteScenario(sc.id)}
-                          className="text-gray-400 hover:text-red-600 p-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                    <div className="px-3 py-2.5 bg-white border-b border-gray-200 flex items-start justify-between gap-2">
+                      <div className={`text-[11.5px] font-bold ${headerAccent}`}>
+                        {sec.title}
                       </div>
-
-                      <div className="grid grid-cols-2 gap-2 mt-3 text-[11px] tabular-nums">
-                        <div>
-                          <span className="text-gray-400 block text-[10px]">
-                            Volume
-                          </span>
-                          <span
-                            className={`font-semibold ${
-                              sc.volumeImpactPct >= 0
-                                ? 'text-[#15803D]'
-                                : 'text-[#DC2626]'
-                            }`}
-                          >
-                            {fmtSignPct(sc.volumeImpactPct)}
-                          </span>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="text-[12px] font-bold text-[#111827]">
+                          {sec.pct}%
                         </div>
-                        <div>
-                          <span className="text-gray-400 block text-[10px]">
-                            NSV
-                          </span>
-                          <span
-                            className={`font-semibold ${
-                              sc.nsvImpactPct >= 0
-                                ? 'text-[#15803D]'
-                                : 'text-[#DC2626]'
-                            }`}
-                          >
-                            {fmtSignPct(sc.nsvImpactPct)} (₹{sc.simNsvLakh}L)
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-gray-400 block text-[10px]">
-                            Gross profit*
-                          </span>
-                          <span
-                            className={`font-semibold ${
-                              sc.gpImpactPct >= 0
-                                ? 'text-[#15803D]'
-                                : 'text-[#DC2626]'
-                            }`}
-                          >
-                            {fmtSignPct(sc.gpImpactPct)} (₹{sc.simGpLakh}L)
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-gray-400 block text-[10px]">
-                            Margin
-                          </span>
-                          <span className="font-semibold text-gray-800">
-                            {sc.marginImpactPts > 0 ? '+' : ''}
-                            {sc.marginImpactPts.toFixed(1)} pts
-                          </span>
+                        <div className="text-[10px] text-gray-500">
+                          {signPrefix}
+                          {formatCompactNumber(sec.transactions)} txns
                         </div>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleStageSavedScenario(sc)}
-                      className="mt-3 w-full text-center text-[11px] font-medium text-[#B91C1C] bg-white hover:bg-[#FDF2F2] border border-gray-200 rounded-md py-1.5 transition-colors cursor-pointer"
-                    >
-                      Stage in simulator
-                    </button>
+                    <div className="overflow-x-auto flex-1">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-gray-200 bg-gray-50/80 text-[10px] font-medium text-gray-500">
+                            <th className="py-1.5 px-2.5">SKU / Segment</th>
+                            <th className="py-1.5 px-2 text-right">Share</th>
+                            <th className="py-1.5 px-2 text-right">Txns</th>
+                            <th className="py-1.5 px-2.5 text-right">Vol UC</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sec.skus.map((item) => (
+                            <tr
+                              key={item.skuName}
+                              className="border-b last:border-b-0 border-gray-100 text-[11px]"
+                            >
+                              <td className="py-2 px-2.5">
+                                <div className="font-medium text-gray-800 leading-tight">
+                                  {item.skuName}
+                                </div>
+                                <div className="text-[9.5px] text-gray-400">
+                                  {item.packOrSegment}
+                                </div>
+                              </td>
+                              <td className="py-2 px-2 text-right font-semibold text-gray-800 tabular-nums">
+                                {item.pct}%
+                              </td>
+                              <td className="py-2 px-2 text-right text-gray-700 tabular-nums whitespace-nowrap">
+                                {signPrefix}
+                                {formatCompactNumber(item.transactions)}
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-gray-700 tabular-nums whitespace-nowrap">
+                                {signPrefix}
+                                {formatCompactNumber(item.volumeUc)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
+                );
+              })}
+            </div>
           </div>
         </section>
       </div>

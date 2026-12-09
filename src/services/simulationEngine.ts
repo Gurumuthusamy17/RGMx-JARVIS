@@ -7,8 +7,11 @@ import {
   SimulationResult,
   SkuRecord,
   SourceOfVolumeItem,
+  VolumeSourcingSection,
+  VolumeSourcingSkuItem,
   WaterfallStep,
 } from '../types/rgm';
+import { formatCompactNumber } from '../utils/formatters';
 
 const appConfig = appConfigJson as AppBootstrapConfig;
 const upSeedSkus = skusSeedJson as RawSkuSeed[];
@@ -243,6 +246,223 @@ export function getDefaultScenarioPrice(sku: SkuRecord): number {
   return snapToTestedPrice(sku, sku.nsvBestPrice);
 }
 
+function splitPercentagesDescending(totalPct: number, weights: number[]): number[] {
+  if (totalPct <= 0 || weights.length === 0) return weights.map(() => 0);
+  const weightSum = weights.reduce((a, b) => a + b, 0);
+  const raw = weights.map((w) => Math.floor((totalPct * w) / weightSum));
+  let remainder = totalPct - raw.reduce((a, b) => a + b, 0);
+  let idx = 0;
+  while (remainder > 0) {
+    raw[idx % raw.length] += 1;
+    remainder -= 1;
+    idx += 1;
+  }
+  return raw.sort((a, b) => b - a);
+}
+
+function getCompetitorSkuNames(sku: SkuRecord): { name: string; pack: string }[] {
+  const is2L = sku.pack === '2 L';
+  if (sku.subcategory === 'Cola') {
+    return is2L
+      ? [
+          { name: 'Pepsi 2L', pack: '2 L PET' },
+          { name: 'Campa Cola 2L', pack: '2 L PET' },
+          { name: 'Pepsi Black 2L', pack: '2 L PET' },
+        ]
+      : [
+          { name: 'Pepsi 750ml', pack: '750 ml PET' },
+          { name: 'Campa Cola 600ml', pack: '600 ml PET' },
+          { name: 'Pepsi Black 600ml', pack: '600 ml PET' },
+        ];
+  }
+  if (sku.subcategory === 'Lemon-Lime' || sku.subcategory === 'Cloudy Lemon') {
+    return is2L
+      ? [
+          { name: '7Up 2L', pack: '2 L PET' },
+          { name: 'Mountain Dew 2L', pack: '2 L PET' },
+          { name: '7Up Nimbooz 2L', pack: '2 L PET' },
+        ]
+      : [
+          { name: '7Up 750ml', pack: '750 ml PET' },
+          { name: 'Mountain Dew 750ml', pack: '750 ml PET' },
+          { name: 'Leher Soda / Nimbooz 600ml', pack: '600 ml PET' },
+        ];
+  }
+  if (sku.subcategory === 'Fruit Flavours') {
+    return is2L
+      ? [
+          { name: 'Mirinda Orange 2L', pack: '2 L PET' },
+          { name: 'Campa Orange 2L', pack: '2 L PET' },
+          { name: 'Appy Fizz 2L', pack: '2 L PET' },
+        ]
+      : [
+          { name: 'Mirinda Orange 750ml', pack: '750 ml PET' },
+          { name: 'Campa Orange 600ml', pack: '600 ml PET' },
+          { name: 'Sting Energy 600ml', pack: '600 ml PET' },
+        ];
+  }
+  if (sku.subcategory === 'Mango Juice Drink') {
+    return is2L
+      ? [
+          { name: 'Slice Mango 2L', pack: '2 L PET' },
+          { name: 'Frooti Mango 2L', pack: '2 L PET' },
+          { name: 'Real Mango 1L (x2)', pack: '2 L Value' },
+        ]
+      : [
+          { name: 'Slice Mango 600ml', pack: '600 ml PET' },
+          { name: 'Frooti Mango 600ml', pack: '600 ml PET' },
+          { name: 'Paper Boat Mango 600ml', pack: '600 ml PET' },
+        ];
+  }
+  if (sku.subcategory === 'Citrus Juice Drink') {
+    return [
+      { name: 'Tropicana Delight 600ml', pack: '600 ml PET' },
+      { name: 'Real Fruit Power Orange 600ml', pack: '600 ml PET' },
+      { name: 'B Natural Orange 600ml', pack: '600 ml PET' },
+    ];
+  }
+  return [
+    { name: 'Bisleri 2L', pack: '2 L PET' },
+    { name: 'Aquafina 2L', pack: '2 L PET' },
+    { name: 'Bailley 2L', pack: '2 L PET' },
+  ];
+}
+
+function getInternalSkuEntries(sku: SkuRecord): { name: string; pack: string; pct: number }[] {
+  const fromGain = sku.gainSources
+    .filter((g) => g.tone === 'own')
+    .map((g) => ({
+      name: g.label.replace(/\s*\(own\)/i, '').trim(),
+      pack: g.label.toLowerCase().includes('2l') ? '2 L PET' : '600 - 750 ml',
+      pct: g.pct,
+    }));
+
+  const ownTotal = sku.switching.ownSkusPct;
+  const gainSum = fromGain.reduce((s, x) => s + x.pct, 0);
+
+  if (fromGain.length >= 2 && gainSum === ownTotal) {
+    return [...fromGain].sort((a, b) => b.pct - a.pct);
+  }
+
+  const mainName = sku.switching.mainOwnSku.split(' (')[0].trim();
+  const secondaryFallback =
+    sku.category === 'Sparkling'
+      ? sku.pack === '2 L'
+        ? [
+            { name: 'Thums Up 2L', pack: '2 L PET' },
+            { name: 'Coca-Cola 2L', pack: '2 L PET' },
+            { name: 'Sprite 750ml', pack: '600 - 750 ml' },
+          ]
+        : [
+            { name: 'Coca-Cola 750ml', pack: '600 - 750 ml' },
+            { name: 'Thums Up 2L', pack: '2 L PET' },
+            { name: 'Sprite 750ml', pack: '600 - 750 ml' },
+          ]
+      : [
+          { name: 'Maaza 600ml', pack: '600 - 750 ml' },
+          { name: 'Maaza 2L', pack: '2 L PET' },
+          { name: 'Minute Maid Pulpy 600ml', pack: '600 - 750 ml' },
+        ];
+
+  const distinctOthers = secondaryFallback
+    .filter((item) => item.name !== mainName && item.name !== sku.name)
+    .slice(0, 2);
+
+  const combined = [
+    {
+      name: mainName,
+      pack: mainName.toLowerCase().includes('2l') ? '2 L PET' : '600 - 750 ml',
+    },
+    ...distinctOthers,
+  ];
+  const pcts = splitPercentagesDescending(ownTotal, [58, 26, 16].slice(0, combined.length));
+  return combined
+    .map((item, idx) => ({ ...item, pct: pcts[idx] }))
+    .sort((a, b) => b.pct - a.pct);
+}
+
+function buildSourcingSections(
+  sku: SkuRecord,
+  absTransactionDelta: number,
+  absUcDelta: number
+): VolumeSourcingSection[] {
+  const internalRaw = getInternalSkuEntries(sku);
+  const internalPct = internalRaw.reduce((s, x) => s + x.pct, 0);
+
+  const compTotalPct = sku.switching.competitorPct;
+  const compTemplates = getCompetitorSkuNames(sku);
+  const compPcts = splitPercentagesDescending(compTotalPct, [50, 31, 19]);
+
+  const catTotalPct = Math.max(0, 100 - internalPct - compTotalPct);
+  const isGain = absTransactionDelta >= 0;
+  const catTemplates = isGain
+    ? [
+        { name: 'Occasional Category Triers', pack: 'Occasional buyers' },
+        { name: 'New Household Recruitment', pack: 'New-to-category HH' },
+        { name: 'Higher Consumption Frequency', pack: 'Existing heavy buyers' },
+      ]
+    : [
+        { name: 'Reduced Purchase Frequency', pack: 'Lower trip frequency' },
+        { name: 'Switch to Non-CSD / Traditional', pack: 'Out-of-category switch' },
+        { name: 'Lapsed Category Buyers', pack: 'Category exit' },
+      ];
+  const catPcts = splitPercentagesDescending(catTotalPct, [48, 32, 20]);
+
+  const absTxns = Math.abs(absTransactionDelta);
+  const absUc = Math.abs(absUcDelta);
+
+  const toRows = (
+    items: { name: string; pack: string; pct: number }[]
+  ): VolumeSourcingSkuItem[] =>
+    items
+      .map((item) => ({
+        skuName: item.name,
+        packOrSegment: item.pack,
+        pct: item.pct,
+        transactions: Math.round((absTxns * item.pct) / 100),
+        volumeUc: Math.round((absUc * item.pct) / 100),
+      }))
+      .sort((a, b) => b.pct - a.pct || b.transactions - a.transactions);
+
+  const internalSkus = toRows(internalRaw);
+  const compSkus = toRows(
+    compTemplates.map((c, idx) => ({ ...c, pct: compPcts[idx] }))
+  );
+  const catSkus = toRows(
+    catTemplates.map((c, idx) => ({ ...c, pct: catPcts[idx] }))
+  );
+
+  return [
+    {
+      key: 'internal',
+      title: 'Internal Sourcing/Cannibalization',
+      pct: internalPct,
+      transactions: Math.round((absTxns * internalPct) / 100),
+      volumeUc: Math.round((absUc * internalPct) / 100),
+      tone: 'own',
+      skus: internalSkus,
+    },
+    {
+      key: 'competition',
+      title: 'Competition Sourcing/Cannibalization',
+      pct: compTotalPct,
+      transactions: Math.round((absTxns * compTotalPct) / 100),
+      volumeUc: Math.round((absUc * compTotalPct) / 100),
+      tone: 'competitor',
+      skus: compSkus,
+    },
+    {
+      key: 'category',
+      title: 'Recruitment into Category/Exit from Category',
+      pct: catTotalPct,
+      transactions: Math.round((absTxns * catTotalPct) / 100),
+      volumeUc: Math.round((absUc * catTotalPct) / 100),
+      tone: 'new',
+      skus: catSkus,
+    },
+  ];
+}
+
 export function computeSimulation(
   sku: SkuRecord,
   requestedPrice: number
@@ -344,22 +564,140 @@ export function computeSimulation(
     { label: 'Portfolio GP', value: portfolioSimGp, type: 'total' },
   ];
 
+  // --- Convert to raw units & compute full 9-KPI suite (B / M / K) ---
+  const LAKH = 100_000;
+  const LITRES_PER_UC = 5.67812;
+  const bottlesPerPc = sku.pack === '2 L' ? 9 : 24;
+  const GSV_TO_NSV_RATIO = 1.16;
+
+  // 1. Transaction (consumer unit transactions)
+  const baseTransactions = Math.round(baseVolumeLakh * LAKH);
+  const simTransactions = isExactThumsUpUpDemo
+    ? Math.round(baseTransactions * (1 + point.volumePct / 100))
+    : Math.round(baseVolumeLakh * LAKH * (1 + point.volumePct / 100));
+  const lyTransactions = Math.round(sku.lyVolumeLakh * LAKH);
+  const transactionDelta = simTransactions - baseTransactions;
+  const transactionImpactPct = point.volumePct;
+
+  // 2. Volume UC (Unit Cases = 5.67812 L each)
+  const baseVolumeUc = Math.round((baseTransactions * sku.sizeLitres) / LITRES_PER_UC);
+  const simVolumeUc = Math.round((simTransactions * sku.sizeLitres) / LITRES_PER_UC);
+  const lyVolumeUc = Math.round((lyTransactions * sku.sizeLitres) / LITRES_PER_UC);
+  const volumeUcDelta = simVolumeUc - baseVolumeUc;
+  const volumeUcImpactPct = point.volumePct;
+
+  // 3. Volume PC (Physical Cases)
+  const baseVolumePc = Math.round(baseTransactions / bottlesPerPc);
+  const simVolumePc = Math.round(simTransactions / bottlesPerPc);
+  const lyVolumePc = Math.round(lyTransactions / bottlesPerPc);
+  const volumePcDelta = simVolumePc - baseVolumePc;
+  const volumePcImpactPct = point.volumePct;
+
+  // 4. GSV & 5. NSV (in raw INR)
+  const baseNsvInr = Math.round(baseNsvLakh * LAKH);
+  const simNsvInr = Math.round(simNsvLakh * LAKH);
+  const lyNsvInr = Math.round(sku.lyNsvLakh * LAKH);
+  const nsvDeltaInr = simNsvInr - baseNsvInr;
+
+  const baseGsvInr = Math.round(baseNsvInr * GSV_TO_NSV_RATIO);
+  const simGsvInr = Math.round(simNsvInr * GSV_TO_NSV_RATIO);
+  const lyGsvInr = Math.round(lyNsvInr * GSV_TO_NSV_RATIO);
+  const gsvDeltaInr = simGsvInr - baseGsvInr;
+  const gsvImpactPct = point.nsvPct;
+
+  // 6. Bottler GP & 7. Bottler GM%
+  const baseBottlerGpInr = Math.round(baseGpLakh * LAKH);
+  const simBottlerGpInr = Math.round(simGpLakh * LAKH);
+  const lyBottlerGpInr = Math.round(sku.lyGpLakh * LAKH);
+  const bottlerGpDeltaInr = simBottlerGpInr - baseBottlerGpInr;
+  const bottlerGpImpactPct = point.gpPct;
+
+  const baseBottlerGmPct = baseMarginPct;
+  const simBottlerGmPct = simMarginPct;
+  const bottlerGmImpactPts = marginImpactPts;
+
+  // 8. System GP & 9. System GM% (Bottler GP + TCCC Concentrate/System GP)
+  const baseConcGpInr = Math.round(baseNsvInr * 0.195);
+  const concPerTxn = baseTransactions > 0 ? baseConcGpInr / baseTransactions : 0;
+  const priceIncidenceFactor = 1 + ((newPrice - currentPrice) / currentPrice) * 0.25;
+  const simConcGpInr = Math.round(simTransactions * concPerTxn * priceIncidenceFactor);
+  const lyConcGpInr = Math.round(lyNsvInr * 0.195);
+
+  const baseSystemGpInr = baseBottlerGpInr + baseConcGpInr;
+  const simSystemGpInr = simBottlerGpInr + simConcGpInr;
+  const lySystemGpInr = lyBottlerGpInr + lyConcGpInr;
+  const systemGpDeltaInr = simSystemGpInr - baseSystemGpInr;
+  const systemGpImpactPct =
+    baseSystemGpInr > 0
+      ? Number((((simSystemGpInr - baseSystemGpInr) / baseSystemGpInr) * 100).toFixed(1))
+      : 0;
+
+  const baseSystemGmPct =
+    baseNsvInr > 0 ? Number(((baseSystemGpInr / baseNsvInr) * 100).toFixed(1)) : 0;
+  const simSystemGmPct =
+    simNsvInr > 0 ? Number(((simSystemGpInr / simNsvInr) * 100).toFixed(1)) : 0;
+  const systemGmImpactPts = Number((simSystemGmPct - baseSystemGmPct).toFixed(1));
+
+  // INR Waterfall Steps for B/M/K rendering
+  const priceRealInr = Math.round(priceRealisationImpact * LAKH);
+  const volElastInr = bottlerGpDeltaInr - priceRealInr;
+  const crossSkuInr = Math.round(crossSkuEffect * LAKH);
+
+  const skuWaterfallInr: WaterfallStep[] = [
+    { label: 'Base Bottler GP', value: baseBottlerGpInr, type: 'total' },
+    {
+      label: 'Price realisation',
+      value: priceRealInr,
+      type: priceRealInr >= 0 ? 'positive' : 'negative',
+    },
+    {
+      label: 'Volume elasticity',
+      value: volElastInr,
+      type: volElastInr >= 0 ? 'positive' : 'negative',
+    },
+    { label: 'Simulated Bottler GP', value: simBottlerGpInr, type: 'total' },
+  ];
+
+  const portfolioWaterfallInr: WaterfallStep[] = [
+    { label: 'Base Bottler GP', value: baseBottlerGpInr, type: 'total' },
+    {
+      label: 'Price realisation',
+      value: priceRealInr,
+      type: priceRealInr >= 0 ? 'positive' : 'negative',
+    },
+    {
+      label: 'Volume elasticity',
+      value: volElastInr,
+      type: volElastInr >= 0 ? 'positive' : 'negative',
+    },
+    {
+      label: 'Own-SKU mix',
+      value: crossSkuInr,
+      type: crossSkuInr >= 0 ? 'positive' : 'negative',
+    },
+    {
+      label: 'Portfolio GP',
+      value: simBottlerGpInr + crossSkuInr,
+      type: 'total',
+    },
+  ];
+
   let volumeSourceTitle = 'Where does the extra volume come from?';
   let volumeSourceSubtitle = '';
   let volumeSources: SourceOfVolumeItem[] = [];
 
-  if (volumeDeltaLakh > 0) {
+  if (transactionDelta > 0) {
     volumeSourceTitle = 'Where does the extra volume come from?';
-    volumeSourceSubtitle = `${Math.abs(volumeDeltaLakh).toFixed(1)} lakh bottles gained per month, split by source (survey model)`;
+    volumeSourceSubtitle = `${formatCompactNumber(Math.abs(transactionDelta))} transactions (${formatCompactNumber(Math.abs(volumeUcDelta))} UC) gained per month · broken down into 3 sections totaling 100%`;
     volumeSources = isExactThumsUpUpDemo
       ? sku.gainSources
       : sku.gainSources.map((src) => ({
           ...src,
           volumeLakh: Number(((Math.abs(volumeDeltaLakh) * src.pct) / 100).toFixed(1)),
         }));
-  } else if (volumeDeltaLakh < 0) {
+  } else if (transactionDelta < 0) {
     volumeSourceTitle = 'Where does the lost volume go?';
-    volumeSourceSubtitle = `${Math.abs(volumeDeltaLakh).toFixed(1)} lakh bottles lost per month, split by destination (survey model)`;
+    volumeSourceSubtitle = `${formatCompactNumber(Math.abs(transactionDelta))} transactions (${formatCompactNumber(Math.abs(volumeUcDelta))} UC) lost per month · broken down into 3 sections totaling 100%`;
     const lostTotal = Math.abs(volumeDeltaLakh);
     const mainOwnPct = Number(
       sku.switching.mainOwnSku.match(/\((\d+)%\)/)?.[1] ??
@@ -395,9 +733,15 @@ export function computeSimulation(
     ];
   } else {
     volumeSourceTitle = 'Where does the extra volume come from?';
-    volumeSourceSubtitle = `At current shelf price (₹${currentPrice}), volume change is 0.0 lakh bottles per month`;
+    volumeSourceSubtitle = `At current shelf price (₹${currentPrice}), volume change is 0K transactions per month · 100% sourcing mix shown for reference`;
     volumeSources = sku.gainSources.map((src) => ({ ...src, volumeLakh: 0 }));
   }
+
+  const volumeSourcingSections = buildSourcingSections(
+    sku,
+    transactionDelta,
+    volumeUcDelta
+  );
 
   const confidenceNote =
     sku.agreement === 'High'
@@ -429,6 +773,56 @@ export function computeSimulation(
     marginImpactPts,
     baseMarginPct,
     simMarginPct,
+
+    baseTransactions,
+    simTransactions,
+    lyTransactions,
+    transactionDelta,
+    transactionImpactPct,
+
+    baseVolumeUc,
+    simVolumeUc,
+    lyVolumeUc,
+    volumeUcDelta,
+    volumeUcImpactPct,
+
+    baseVolumePc,
+    simVolumePc,
+    lyVolumePc,
+    volumePcDelta,
+    volumePcImpactPct,
+
+    baseGsvInr,
+    simGsvInr,
+    lyGsvInr,
+    gsvDeltaInr,
+    gsvImpactPct,
+
+    baseNsvInr,
+    simNsvInr,
+    lyNsvInr,
+    nsvDeltaInr,
+
+    baseBottlerGpInr,
+    simBottlerGpInr,
+    lyBottlerGpInr,
+    bottlerGpDeltaInr,
+    bottlerGpImpactPct,
+
+    baseBottlerGmPct,
+    simBottlerGmPct,
+    bottlerGmImpactPts,
+
+    baseSystemGpInr,
+    simSystemGpInr,
+    lySystemGpInr,
+    systemGpDeltaInr,
+    systemGpImpactPct,
+
+    baseSystemGmPct,
+    simSystemGmPct,
+    systemGmImpactPts,
+
     salesReadVolPct: point.salesReadVolPct,
     surveyReadVolPct: point.surveyReadVolPct,
     recommendedVolPct: point.volumePct,
@@ -439,9 +833,12 @@ export function computeSimulation(
     confidenceNote,
     skuWaterfall,
     portfolioWaterfall,
+    skuWaterfallInr,
+    portfolioWaterfallInr,
     volumeSourceTitle,
     volumeSourceSubtitle,
     volumeSources,
+    volumeSourcingSections,
     curvePoints: sku.curvePoints,
     nsvBestPrice: sku.nsvBestPrice,
     gpBestPrice: sku.gpBestPrice,

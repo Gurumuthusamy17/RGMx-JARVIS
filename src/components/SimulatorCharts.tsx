@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { SimulationResult, WaterfallStep } from '../types/rgm';
+import {
+  SimulationResult,
+  VolumeSourcingSection,
+  WaterfallStep,
+} from '../types/rgm';
+import {
+  formatCompactCurrency,
+  formatCompactNumber,
+} from '../utils/formatters';
 
 interface BaseVsSimulatedChartProps {
   sim: SimulationResult;
@@ -12,40 +20,59 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
 
   const groups = [
     {
-      key: 'Volume',
-      label: 'Volume',
-      base: sim.baseVolumeLakh,
-      simVal: sim.simVolumeLakh,
-      ly: sim.lyVolumeLakh,
-      baseText: `${sim.baseVolumeLakh.toFixed(1)} lakh`,
-      simText: `${sim.simVolumeLakh.toFixed(1)} lakh`,
-      lyText: `${sim.lyVolumeLakh.toFixed(1)} lakh`,
-      deltaPct: sim.volumeImpactPct,
-      unit: 'lakh bottles',
+      key: 'Volume UC',
+      label: 'Volume UC',
+      base: sim.baseVolumeUc,
+      simVal: sim.simVolumeUc,
+      ly: sim.lyVolumeUc,
+      baseText: formatCompactNumber(sim.baseVolumeUc),
+      simText: formatCompactNumber(sim.simVolumeUc),
+      lyText: formatCompactNumber(sim.lyVolumeUc),
+      deltaPct: sim.volumeUcImpactPct,
+    },
+    {
+      key: 'GSV',
+      label: 'GSV',
+      base: sim.baseGsvInr,
+      simVal: sim.simGsvInr,
+      ly: sim.lyGsvInr,
+      baseText: formatCompactCurrency(sim.baseGsvInr),
+      simText: formatCompactCurrency(sim.simGsvInr),
+      lyText: formatCompactCurrency(sim.lyGsvInr),
+      deltaPct: sim.gsvImpactPct,
     },
     {
       key: 'NSV',
       label: 'NSV',
-      base: sim.baseNsvLakh,
-      simVal: sim.simNsvLakh,
-      ly: sim.lyNsvLakh,
-      baseText: `₹${sim.baseNsvLakh.toFixed(1)} lakh`,
-      simText: `₹${sim.simNsvLakh.toFixed(1)} lakh`,
-      lyText: `₹${sim.lyNsvLakh.toFixed(1)} lakh`,
+      base: sim.baseNsvInr,
+      simVal: sim.simNsvInr,
+      ly: sim.lyNsvInr,
+      baseText: formatCompactCurrency(sim.baseNsvInr),
+      simText: formatCompactCurrency(sim.simNsvInr),
+      lyText: formatCompactCurrency(sim.lyNsvInr),
       deltaPct: sim.nsvImpactPct,
-      unit: '₹ lakh',
     },
     {
-      key: 'GP',
-      label: 'Gross profit*',
-      base: sim.baseGpLakh,
-      simVal: sim.simGpLakh,
-      ly: sim.lyGpLakh,
-      baseText: `₹${sim.baseGpLakh.toFixed(1)} lakh`,
-      simText: `₹${sim.simGpLakh.toFixed(1)} lakh`,
-      lyText: `₹${sim.lyGpLakh.toFixed(1)} lakh`,
-      deltaPct: sim.gpImpactPct,
-      unit: '₹ lakh',
+      key: 'Bottler GP',
+      label: 'Bottler GP',
+      base: sim.baseBottlerGpInr,
+      simVal: sim.simBottlerGpInr,
+      ly: sim.lyBottlerGpInr,
+      baseText: formatCompactCurrency(sim.baseBottlerGpInr),
+      simText: formatCompactCurrency(sim.simBottlerGpInr),
+      lyText: formatCompactCurrency(sim.lyBottlerGpInr),
+      deltaPct: sim.bottlerGpImpactPct,
+    },
+    {
+      key: 'System GP',
+      label: 'System GP',
+      base: sim.baseSystemGpInr,
+      simVal: sim.simSystemGpInr,
+      ly: sim.lySystemGpInr,
+      baseText: formatCompactCurrency(sim.baseSystemGpInr),
+      simText: formatCompactCurrency(sim.simSystemGpInr),
+      lyText: formatCompactCurrency(sim.lySystemGpInr),
+      deltaPct: sim.systemGpImpactPct,
     },
   ];
 
@@ -56,25 +83,24 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
       <div className="flex flex-wrap items-center gap-4 text-[10.5px] text-gray-500 mb-4">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-[2px] bg-[#9CA3AF] inline-block" />
-          Base Scenario (model, today&apos;s price)
+          Base Scenario (today&apos;s price)
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-[2px] bg-[#E11923] inline-block" />
-          Simulated Scenario (model, new price)
+          Simulated Scenario (new price)
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="w-4 border-t border-dashed border-gray-500 inline-block" />
-          Last year actual (reference only)
+          Last year actual (ref.)
         </span>
       </div>
 
-      <div className="grid grid-cols-3 gap-4 items-end pt-4 pb-1 px-2 border-b border-gray-200">
+      <div className="grid grid-cols-5 gap-2 items-end pt-4 pb-1 px-1 border-b border-gray-200">
         {groups.map((g) => {
-          const localMax = Math.max(g.base, g.simVal, g.ly, 0.1) * 1.12;
+          const localMax = Math.max(g.base, g.simVal, g.ly, 1) * 1.12;
           const baseH = Math.max(8, (g.base / localMax) * maxBarH);
           const simH = Math.max(8, (g.simVal / localMax) * maxBarH);
           const lyBottom = (g.ly / localMax) * maxBarH;
-          const deltaPositive = g.deltaPct >= 0;
 
           return (
             <div
@@ -84,7 +110,7 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
               className="relative flex flex-col items-center cursor-default"
             >
               {hoveredGroup === g.key && (
-                <div className="absolute -top-11 z-10 bg-[#1E1E22] text-white text-[10px] rounded-md px-2.5 py-1.5 shadow-md whitespace-nowrap pointer-events-none">
+                <div className="absolute -top-11 z-20 bg-[#1E1E22] text-white text-[10px] rounded-md px-2.5 py-1.5 shadow-md whitespace-nowrap pointer-events-none">
                   <div>
                     Base: <span className="font-semibold">{g.baseText}</span> · Sim:{' '}
                     <span className="font-semibold">{g.simText}</span>
@@ -94,37 +120,37 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
               )}
 
               <div
-                className="relative flex items-end justify-center gap-2.5 w-full"
+                className="relative flex items-end justify-center gap-1.5 w-full"
                 style={{ height: `${maxBarH + 22}px` }}
               >
                 {/* LY dashed reference line */}
                 <div
-                  className="absolute left-2 right-2 border-t border-dashed border-gray-500/80 pointer-events-none z-10 flex items-center"
+                  className="absolute left-1 right-1 border-t border-dashed border-gray-500/80 pointer-events-none z-10 flex items-center"
                   style={{ bottom: `${lyBottom}px` }}
                 >
-                  <span className="text-[8.5px] font-medium text-gray-500 -translate-y-2.5 -translate-x-1 bg-white/80 px-0.5">
+                  <span className="text-[8px] font-medium text-gray-500 -translate-y-2 bg-white/85 px-0.5">
                     LY
                   </span>
                 </div>
 
                 {/* Base Bar */}
                 <div className="flex flex-col items-center">
-                  <span className="text-[9.5px] text-gray-600 tabular-nums mb-1 whitespace-nowrap">
+                  <span className="text-[8.5px] text-gray-600 tabular-nums mb-1 whitespace-nowrap">
                     {g.baseText}
                   </span>
                   <div
-                    className="w-8 sm:w-9 bg-[#9CA3AF] rounded-t-[3px] transition-all duration-300"
+                    className="w-5 sm:w-6 bg-[#9CA3AF] rounded-t-[3px] transition-all duration-300"
                     style={{ height: `${baseH}px` }}
                   />
                 </div>
 
                 {/* Simulated Bar */}
                 <div className="flex flex-col items-center">
-                  <span className="text-[9.5px] font-semibold text-gray-900 tabular-nums mb-1 whitespace-nowrap">
+                  <span className="text-[8.5px] font-semibold text-gray-900 tabular-nums mb-1 whitespace-nowrap">
                     {g.simText}
                   </span>
                   <div
-                    className="w-8 sm:w-9 bg-[#E11923] rounded-t-[3px] transition-all duration-300"
+                    className="w-5 sm:w-6 bg-[#E11923] rounded-t-[3px] transition-all duration-300"
                     style={{ height: `${simH}px` }}
                   />
                 </div>
@@ -135,16 +161,16 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
       </div>
 
       {/* Labels beneath baseline */}
-      <div className="grid grid-cols-3 gap-4 pt-2 px-2 text-center">
+      <div className="grid grid-cols-5 gap-2 pt-2 px-1 text-center">
         {groups.map((g) => {
           const deltaPositive = g.deltaPct >= 0;
           return (
             <div key={`lbl-${g.key}`}>
-              <div className="text-[11px] font-medium text-gray-800">
+              <div className="text-[10.5px] font-medium text-gray-800 truncate">
                 {g.label}
               </div>
               <div
-                className={`text-[10.5px] font-semibold tabular-nums ${
+                className={`text-[10px] font-semibold tabular-nums ${
                   deltaPositive ? 'text-[#15803D]' : 'text-[#DC2626]'
                 }`}
               >
@@ -168,7 +194,6 @@ export const GrossProfitWaterfallChart: React.FC<WaterfallProps> = ({
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  // Compute running cumulative start/end for each bar
   let running = 0;
   const computed = steps.map((step) => {
     if (step.type === 'total') {
@@ -182,7 +207,7 @@ export const GrossProfitWaterfallChart: React.FC<WaterfallProps> = ({
       };
     }
     const start = running;
-    const end = Number((running + step.value).toFixed(1));
+    const end = running + step.value;
     running = end;
     return {
       ...step,
@@ -193,15 +218,13 @@ export const GrossProfitWaterfallChart: React.FC<WaterfallProps> = ({
     };
   });
 
-  const maxDataVal = Math.max(...computed.map((c) => c.high), 10);
-  const yMax = Math.ceil((maxDataVal * 1.12) * 10) / 10;
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) =>
-    Number((yMax * f).toFixed(1))
-  );
+  const maxDataVal = Math.max(...computed.map((c) => c.high), 100_000);
+  const yMax = maxDataVal * 1.14;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => yMax * f);
 
-  const svgW = 420;
-  const svgH = 195;
-  const padL = 54;
+  const svgW = 430;
+  const svgH = 200;
+  const padL = 56;
   const padR = 14;
   const padT = 22;
   const padB = 34;
@@ -219,10 +242,10 @@ export const GrossProfitWaterfallChart: React.FC<WaterfallProps> = ({
         className="w-full h-auto overflow-visible select-none"
       >
         {/* Horizontal Y gridlines */}
-        {ticks.map((t) => {
+        {ticks.map((t, i) => {
           const y = yScale(t);
           return (
-            <g key={t}>
+            <g key={i}>
               <line
                 x1={padL}
                 y1={y}
@@ -237,7 +260,7 @@ export const GrossProfitWaterfallChart: React.FC<WaterfallProps> = ({
                 textAnchor="end"
                 className="fill-gray-400 text-[9px] tabular-nums"
               >
-                ₹{t.toFixed(1)} lakh
+                {formatCompactCurrency(t)}
               </text>
             </g>
           );
@@ -275,10 +298,8 @@ export const GrossProfitWaterfallChart: React.FC<WaterfallProps> = ({
 
           const valLabel =
             item.type === 'total'
-              ? `₹${item.value.toFixed(1)} lakh`
-              : item.value >= 0
-                ? `+₹${item.value.toFixed(1)} lakh`
-                : `-₹${Math.abs(item.value).toFixed(1)} lakh`;
+              ? formatCompactCurrency(item.value)
+              : formatCompactCurrency(item.value, true);
 
           const words = item.label.split(' ');
           const line1 = words.slice(0, Math.ceil(words.length / 2)).join(' ');
@@ -342,288 +363,118 @@ export const GrossProfitWaterfallChart: React.FC<WaterfallProps> = ({
   );
 };
 
-interface PriceCurveChartProps {
-  sim: SimulationResult;
+interface VolumeSourcingBarChartProps {
+  sections: VolumeSourcingSection[];
+  isLoss: boolean;
 }
 
-export const PriceCurveChart: React.FC<PriceCurveChartProps> = ({ sim }) => {
-  const [hoveredPrice, setHoveredPrice] = useState<number | null>(null);
-
-  const pts = sim.curvePoints;
-  const minP = pts[0].price;
-  const maxP = pts[pts.length - 1].price;
-
-  const allVals = pts.flatMap((p) => [p.volumePct, p.nsvPct, p.gpPct]);
-  const rawMin = Math.min(...allVals, -20);
-  const rawMax = Math.max(...allVals, 20);
-  const yMin = Math.floor(rawMin / 10) * 10 - 6;
-  const yMax = Math.ceil(rawMax / 10) * 10 + 6;
-
-  const yTicks = [
-    Math.round(yMax),
-    Math.round(yMax / 2),
-    0,
-    Math.round(yMin / 2),
-    Math.round(yMin),
-  ];
-
-  const svgW = 860;
-  const svgH = 225;
-  const padL = 48;
-  const padR = 26;
-  const padT = 26;
-  const padB = 28;
-  const chartW = svgW - padL - padR;
-  const chartH = svgH - padT - padB;
-
-  const xScale = (price: number) =>
-    maxP === minP ? padL + chartW / 2 : padL + ((price - minP) / (maxP - minP)) * chartW;
-  const yScale = (val: number) =>
-    padT + chartH - ((val - yMin) / (yMax - yMin)) * chartH;
-
-  const buildPath = (getter: (p: typeof pts[0]) => number) =>
-    pts
-      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xScale(p.price)} ${yScale(getter(p))}`)
-      .join(' ');
-
-  const volPath = buildPath((p) => p.volumePct);
-  const nsvPath = buildPath((p) => p.nsvPct);
-  const gpPath = buildPath((p) => p.gpPct);
-
-  const nsvBestPt = pts.find((p) => p.price === sim.nsvBestPrice);
-  const gpBestPt = pts.find((p) => p.price === sim.gpBestPrice);
-  const activePt = pts.find((p) => p.price === sim.newPrice);
-  const hoveredPt = pts.find((p) => p.price === hoveredPrice);
-
-  const diamondPoints = (cx: number, cy: number, r = 5) =>
-    `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`;
+export const VolumeSourcingBarChart: React.FC<VolumeSourcingBarChartProps> = ({
+  sections,
+  isLoss,
+}) => {
+  const totalPct = sections.reduce((sum, s) => sum + s.pct, 0);
+  const totalTxns = sections.reduce((sum, s) => sum + s.transactions, 0);
+  const totalUc = sections.reduce((sum, s) => sum + s.volumeUc, 0);
+  const signPrefix = totalTxns === 0 ? '' : isLoss ? '-' : '+';
 
   return (
-    <div className="relative">
-      {/* Legend */}
-      <div className="flex flex-wrap items-center gap-5 text-[11px] text-gray-600 mb-3">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-[2px] bg-[#1F242D] inline-block" />
-          Volume
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-[2px] bg-[#D97706] inline-block" />
-          NSV
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-[2px] bg-[#DC2626] inline-block" />
-          Gross profit
-        </span>
+    <div className="space-y-3">
+      {/* 100% Proportional Stacked Overview + Total */}
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-gray-500 mb-1.5">
+          <div className="flex flex-wrap items-center gap-3">
+            {sections.map((sec) => {
+              const dotColor =
+                sec.tone === 'own'
+                  ? 'bg-[#E11923]'
+                  : sec.tone === 'competitor'
+                    ? 'bg-[#1F242D]'
+                    : 'bg-[#6B7280]';
+              return (
+                <span key={sec.key} className="inline-flex items-center gap-1.5">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-[2px] inline-block ${dotColor}`}
+                  />
+                  <span>{sec.title}</span>
+                </span>
+              );
+            })}
+          </div>
+          <span className="font-semibold text-gray-800 tabular-nums">
+            Total: {totalPct}% ({signPrefix}
+            {formatCompactNumber(totalTxns)} txns · {signPrefix}
+            {formatCompactNumber(totalUc)} UC)
+          </span>
+        </div>
+
+        {/* 100% Stacked Composite Bar */}
+        <div className="w-full h-7 rounded-md overflow-hidden flex border border-gray-200 bg-gray-100">
+          {sections.map((sec) => {
+            const bgColor =
+              sec.tone === 'own'
+                ? 'bg-[#E11923]'
+                : sec.tone === 'competitor'
+                  ? 'bg-[#1F242D]'
+                  : 'bg-[#6B7280]';
+            return (
+              <div
+                key={`stack-${sec.key}`}
+                style={{ width: `${sec.pct}%` }}
+                className={`${bgColor} h-full flex items-center justify-center text-white text-[10.5px] font-bold tabular-nums border-r last:border-r-0 border-white/30 transition-all duration-300`}
+                title={`${sec.title}: ${sec.pct}%`}
+              >
+                {sec.pct >= 8 ? `${sec.pct}%` : ''}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
-      <div className="relative w-full">
-        <svg
-          viewBox={`0 0 ${svgW} ${svgH}`}
-          className="w-full h-auto overflow-visible select-none"
-        >
-          {/* Y gridlines */}
-          {yTicks.map((t, i) => {
-            const y = yScale(t);
-            const isZero = t === 0;
-            return (
-              <g key={`${t}-${i}`}>
-                <line
-                  x1={padL}
-                  y1={y}
-                  x2={svgW - padR}
-                  y2={y}
-                  stroke={isZero ? '#D1D5DB' : '#F3F4F6'}
-                  strokeWidth={isZero ? '1.2' : '1'}
-                />
-                <text
-                  x={padL - 8}
-                  y={y + 3}
-                  textAnchor="end"
-                  className="fill-gray-400 text-[10px] tabular-nums"
+      {/* Individual 100%-scaled Horizontal Bars: % inside bar, Metric + absolute value outside */}
+      <div className="space-y-2 pt-1">
+        {sections.map((sec) => {
+          const barColor =
+            sec.tone === 'own'
+              ? 'bg-[#E11923]'
+              : sec.tone === 'competitor'
+                ? 'bg-[#1F242D]'
+                : 'bg-[#6B7280]';
+
+          return (
+            <div key={sec.key} className="space-y-1">
+              <div className="w-full bg-gray-100 rounded-md h-8 flex items-center overflow-hidden border border-gray-200/80">
+                <div
+                  className={`${barColor} h-full flex items-center justify-center text-white text-[11.5px] font-bold tabular-nums shrink-0 transition-all duration-300 px-2`}
+                  style={{
+                    width: `${sec.pct}%`,
+                    minWidth: '46px',
+                  }}
                 >
-                  {t}%
-                </text>
-              </g>
-            );
-          })}
-
-          {/* Today vertical dashed line */}
-          <line
-            x1={xScale(sim.currentPrice)}
-            y1={padT - 8}
-            x2={xScale(sim.currentPrice)}
-            y2={svgH - padB}
-            stroke="#9CA3AF"
-            strokeDasharray="3 3"
-            strokeWidth="1.2"
-          />
-          <text
-            x={xScale(sim.currentPrice) + 5}
-            y={padT + 2}
-            className="fill-gray-500 text-[10px] font-medium"
-          >
-            today
-          </text>
-
-          {/* Lines */}
-          <path d={volPath} fill="none" stroke="#1F242D" strokeWidth="2" />
-          <path d={nsvPath} fill="none" stroke="#D97706" strokeWidth="2" />
-          <path d={gpPath} fill="none" stroke="#DC2626" strokeWidth="2" />
-
-          {/* NSV-best diamond */}
-          {nsvBestPt && (
-            <g>
-              <polygon
-                points={diamondPoints(
-                  xScale(nsvBestPt.price),
-                  yScale(nsvBestPt.nsvPct),
-                  5.5
-                )}
-                fill="#D97706"
-                stroke="#FFFFFF"
-                strokeWidth="1.2"
-              />
-              <text
-                x={xScale(nsvBestPt.price)}
-                y={yScale(nsvBestPt.nsvPct) - 10}
-                textAnchor="middle"
-                className="fill-[#B45309] text-[10px] font-bold"
-              >
-                NSV-best ₹{nsvBestPt.price}
-              </text>
-            </g>
-          )}
-
-          {/* GP-best diamond */}
-          {gpBestPt && (
-            <g>
-              <polygon
-                points={diamondPoints(
-                  xScale(gpBestPt.price),
-                  yScale(gpBestPt.gpPct),
-                  5.5
-                )}
-                fill="#DC2626"
-                stroke="#FFFFFF"
-                strokeWidth="1.2"
-              />
-              <text
-                x={xScale(gpBestPt.price)}
-                y={yScale(gpBestPt.gpPct) - 10}
-                textAnchor="middle"
-                className="fill-[#B91C1C] text-[10px] font-bold"
-              >
-                GP-best ₹{gpBestPt.price}
-              </text>
-            </g>
-          )}
-
-          {/* Active scenario red dots */}
-          {activePt && (
-            <g>
-              <circle
-                cx={xScale(activePt.price)}
-                cy={yScale(activePt.volumePct)}
-                r={4.2}
-                fill="#E11923"
-                stroke="#FFFFFF"
-                strokeWidth="1.5"
-              />
-              <circle
-                cx={xScale(activePt.price)}
-                cy={yScale(activePt.nsvPct)}
-                r={4.2}
-                fill="#E11923"
-                stroke="#FFFFFF"
-                strokeWidth="1.5"
-              />
-              <circle
-                cx={xScale(activePt.price)}
-                cy={yScale(activePt.gpPct)}
-                r={4.2}
-                fill="#E11923"
-                stroke="#FFFFFF"
-                strokeWidth="1.5"
-              />
-            </g>
-          )}
-
-          {/* X-axis price ticks + clickable invisible hit zones */}
-          {pts.map((p) => {
-            const x = xScale(p.price);
-            const isSelected = p.price === sim.newPrice;
-            return (
-              <g
-                key={p.price}
-                onMouseEnter={() => setHoveredPrice(p.price)}
-                onMouseLeave={() => setHoveredPrice(null)}
-                className="cursor-default"
-              >
-                <rect
-                  x={x - 22}
-                  y={padT}
-                  width={44}
-                  height={chartH + 22}
-                  fill="transparent"
-                />
-                {hoveredPrice === p.price && (
-                  <line
-                    x1={x}
-                    y1={padT}
-                    x2={x}
-                    y2={svgH - padB}
-                    stroke="#E5E7EB"
-                    strokeWidth="1"
-                  />
-                )}
-                <text
-                  x={x}
-                  y={svgH - 8}
-                  textAnchor="middle"
-                  className={`text-[10px] tabular-nums ${
-                    isSelected
-                      ? 'fill-[#E11923] font-bold'
-                      : 'fill-gray-500 font-medium'
-                  }`}
-                >
-                  ₹{p.price}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-
-        {hoveredPt && (
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-3 bg-[#1E1E22] text-white rounded-lg px-3.5 py-2 text-[11px]">
-            <span className="font-semibold">
-              Price point: ₹{hoveredPt.price}{' '}
-              {hoveredPt.price === sim.currentPrice ? '(Today)' : ''}
-            </span>
-            <div className="flex items-center gap-4 tabular-nums">
-              <span>
-                Volume:{' '}
-                <strong className="text-white">
-                  {hoveredPt.volumePct > 0 ? '+' : ''}
-                  {hoveredPt.volumePct}%
-                </strong>
-              </span>
-              <span>
-                NSV:{' '}
-                <strong className="text-amber-300">
-                  {hoveredPt.nsvPct > 0 ? '+' : ''}
-                  {hoveredPt.nsvPct}%
-                </strong>
-              </span>
-              <span>
-                Gross profit:{' '}
-                <strong className="text-rose-300">
-                  {hoveredPt.gpPct > 0 ? '+' : ''}
-                  {hoveredPt.gpPct}%
-                </strong>
-              </span>
+                  {sec.pct}%
+                </div>
+                <div className="px-3 flex items-center justify-between gap-2 flex-1 min-w-0 text-[11px]">
+                  <span className="font-semibold text-gray-800 truncate">
+                    {sec.title}
+                  </span>
+                  <span className="font-bold text-gray-900 tabular-nums whitespace-nowrap shrink-0">
+                    {signPrefix}
+                    {formatCompactNumber(sec.transactions)} txns · {signPrefix}
+                    {formatCompactNumber(sec.volumeUc)} UC
+                  </span>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })}
+
+        {/* 0-100% Scale Reference */}
+        <div className="flex justify-between text-[9.5px] text-gray-400 tabular-nums pt-0.5 px-0.5">
+          <span>0%</span>
+          <span>25%</span>
+          <span>50%</span>
+          <span>75%</span>
+          <span>100%</span>
+        </div>
       </div>
     </div>
   );

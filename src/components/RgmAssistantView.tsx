@@ -50,7 +50,9 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
     filters.packType === 'All' ? 'All packs' : filters.packType;
 
   const headerSubtitle =
-    !activeObjective || activeObjective.id === 'price-affordability'
+    !activeObjective ||
+    activeObjective.id === 'price affordability' ||
+    activeObjective.id === 'price-affordability'
       ? 'Price & Affordability'
       : activeObjective.label;
 
@@ -269,18 +271,18 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
                     <p className="text-[10.5px] text-gray-400">{msg.metaLine}</p>
                   )}
 
-                  {msg.highlights && msg.highlights.length > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-                      {msg.highlights.map((h) => (
-                        <div
-                          key={h.label}
-                          className="bg-white border border-gray-200 rounded-lg px-3 py-2"
-                        >
-                          <div className="text-[10px] text-gray-500">
+                  {msg.highlights && msg.highlights.length > 0 && (() => {
+                    const renderHighlightCard = (h: NonNullable<ChatMessage['highlights']>[number]) => (
+                      <div
+                        key={h.label}
+                        className="bg-white border border-gray-200 rounded-lg px-3 py-2.5 flex flex-col justify-between"
+                      >
+                        <div>
+                          <div className="text-[10.5px] font-medium text-gray-500">
                             {h.label}
                           </div>
                           <div
-                            className={`text-[13.5px] font-bold tabular-nums mt-0.5 ${
+                            className={`text-[15px] font-bold tabular-nums leading-tight mt-0.5 ${
                               h.tone === 'positive'
                                 ? 'text-[#15803D]'
                                 : h.tone === 'negative'
@@ -290,10 +292,39 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
                           >
                             {h.value}
                           </div>
+                          {h.subtext && (
+                            <div className="text-[10.5px] text-gray-600 tabular-nums mt-0.5">
+                              {h.subtext}
+                            </div>
+                          )}
                         </div>
-                      ))}
-                    </div>
-                  )}
+                        {h.detail && (
+                          <div className="mt-2 pt-1.5 border-t border-gray-100 text-[10px] text-gray-500 tabular-nums">
+                            {h.detail}
+                          </div>
+                        )}
+                      </div>
+                    );
+
+                    if (msg.highlights.length === 9) {
+                      return (
+                        <div className="space-y-2 pt-1">
+                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                            {msg.highlights.slice(0, 5).map(renderHighlightCard)}
+                          </div>
+                          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                            {msg.highlights.slice(5, 9).map(renderHighlightCard)}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                        {msg.highlights.map(renderHighlightCard)}
+                      </div>
+                    );
+                  })()}
 
                   {msg.chart && (
                     <div className="bg-white border border-gray-200 rounded-lg p-3.5">
@@ -318,7 +349,13 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div
+                        className={`grid gap-2.5 ${
+                          msg.chart.items.length >= 5
+                            ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+                            : 'grid-cols-1 sm:grid-cols-3'
+                        }`}
+                      >
                         {msg.chart.items.map((item) => {
                           const maxVal = Math.max(
                             item.baseValue,
