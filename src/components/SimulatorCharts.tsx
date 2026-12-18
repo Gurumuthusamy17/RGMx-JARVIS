@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   SimulationResult,
   VolumeSourcingSection,
-  WaterfallStep,
 } from '../types/rgm';
 import {
   formatCompactCurrency,
@@ -18,17 +17,44 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
 }) => {
   const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
 
+  const fmtSignPct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
+  const fmtSignPts = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)} pts`;
+
+  const lyBottlerGmPct =
+    sim.lyNsvInr > 0
+      ? Number(((sim.lyBottlerGpInr / sim.lyNsvInr) * 100).toFixed(1))
+      : sim.baseBottlerGmPct;
+  const lySystemGmPct =
+    sim.lyNsvInr > 0
+      ? Number(((sim.lySystemGpInr / sim.lyNsvInr) * 100).toFixed(1))
+      : sim.baseSystemGmPct;
+
   const groups = [
     {
-      key: 'Volume UC',
-      label: 'Volume UC',
+      key: 'Transactions',
+      label: 'Transactions',
+      base: sim.baseTransactions,
+      simVal: sim.simTransactions,
+      ly: sim.lyTransactions,
+      baseText: formatCompactNumber(sim.baseTransactions),
+      simText: formatCompactNumber(sim.simTransactions),
+      lyText: formatCompactNumber(sim.lyTransactions),
+      primaryChangeText: fmtSignPct(sim.transactionImpactPct),
+      absChangeText: `${formatCompactNumber(sim.transactionDelta, true)} txns`,
+      toneVal: sim.transactionImpactPct,
+    },
+    {
+      key: 'Volume (UC)',
+      label: 'Volume (UC)',
       base: sim.baseVolumeUc,
       simVal: sim.simVolumeUc,
       ly: sim.lyVolumeUc,
       baseText: formatCompactNumber(sim.baseVolumeUc),
       simText: formatCompactNumber(sim.simVolumeUc),
       lyText: formatCompactNumber(sim.lyVolumeUc),
-      deltaPct: sim.volumeUcImpactPct,
+      primaryChangeText: fmtSignPct(sim.volumeUcImpactPct),
+      absChangeText: `${formatCompactNumber(sim.volumeUcDelta, true)} UC`,
+      toneVal: sim.volumeUcImpactPct,
     },
     {
       key: 'GSV',
@@ -39,7 +65,9 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
       baseText: formatCompactCurrency(sim.baseGsvInr),
       simText: formatCompactCurrency(sim.simGsvInr),
       lyText: formatCompactCurrency(sim.lyGsvInr),
-      deltaPct: sim.gsvImpactPct,
+      primaryChangeText: fmtSignPct(sim.gsvImpactPct),
+      absChangeText: formatCompactCurrency(sim.gsvDeltaInr, true),
+      toneVal: sim.gsvImpactPct,
     },
     {
       key: 'NSV',
@@ -50,7 +78,9 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
       baseText: formatCompactCurrency(sim.baseNsvInr),
       simText: formatCompactCurrency(sim.simNsvInr),
       lyText: formatCompactCurrency(sim.lyNsvInr),
-      deltaPct: sim.nsvImpactPct,
+      primaryChangeText: fmtSignPct(sim.nsvImpactPct),
+      absChangeText: formatCompactCurrency(sim.nsvDeltaInr, true),
+      toneVal: sim.nsvImpactPct,
     },
     {
       key: 'Bottler GP',
@@ -61,7 +91,22 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
       baseText: formatCompactCurrency(sim.baseBottlerGpInr),
       simText: formatCompactCurrency(sim.simBottlerGpInr),
       lyText: formatCompactCurrency(sim.lyBottlerGpInr),
-      deltaPct: sim.bottlerGpImpactPct,
+      primaryChangeText: fmtSignPct(sim.bottlerGpImpactPct),
+      absChangeText: formatCompactCurrency(sim.bottlerGpDeltaInr, true),
+      toneVal: sim.bottlerGpImpactPct,
+    },
+    {
+      key: 'Bottler GM%',
+      label: 'Bottler GM%',
+      base: sim.baseBottlerGmPct,
+      simVal: sim.simBottlerGmPct,
+      ly: lyBottlerGmPct,
+      baseText: `${sim.baseBottlerGmPct.toFixed(1)}%`,
+      simText: `${sim.simBottlerGmPct.toFixed(1)}%`,
+      lyText: `${lyBottlerGmPct.toFixed(1)}%`,
+      primaryChangeText: fmtSignPts(sim.bottlerGmImpactPts),
+      absChangeText: `${sim.baseBottlerGmPct.toFixed(1)}% → ${sim.simBottlerGmPct.toFixed(1)}%`,
+      toneVal: sim.bottlerGmImpactPts,
     },
     {
       key: 'System GP',
@@ -72,22 +117,37 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
       baseText: formatCompactCurrency(sim.baseSystemGpInr),
       simText: formatCompactCurrency(sim.simSystemGpInr),
       lyText: formatCompactCurrency(sim.lySystemGpInr),
-      deltaPct: sim.systemGpImpactPct,
+      primaryChangeText: fmtSignPct(sim.systemGpImpactPct),
+      absChangeText: formatCompactCurrency(sim.systemGpDeltaInr, true),
+      toneVal: sim.systemGpImpactPct,
+    },
+    {
+      key: 'System GM%',
+      label: 'System GM%',
+      base: sim.baseSystemGmPct,
+      simVal: sim.simSystemGmPct,
+      ly: lySystemGmPct,
+      baseText: `${sim.baseSystemGmPct.toFixed(1)}%`,
+      simText: `${sim.simSystemGmPct.toFixed(1)}%`,
+      lyText: `${lySystemGmPct.toFixed(1)}%`,
+      primaryChangeText: fmtSignPts(sim.systemGmImpactPts),
+      absChangeText: `${sim.baseSystemGmPct.toFixed(1)}% → ${sim.simSystemGmPct.toFixed(1)}%`,
+      toneVal: sim.systemGmImpactPts,
     },
   ];
 
-  const maxBarH = 92;
+  const maxBarH = 82;
 
   return (
     <div className="relative">
-      <div className="flex flex-wrap items-center gap-4 text-[10.5px] text-gray-500 mb-4">
+      <div className="flex flex-wrap items-center gap-4 text-[10.5px] text-gray-500 mb-3">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-[2px] bg-[#9CA3AF] inline-block" />
-          Base Scenario (today&apos;s price)
+          Base ({sim.basePackSizeLabel} @ ₹{sim.currentPrice})
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-[2px] bg-[#E11923] inline-block" />
-          Simulated Scenario (new price)
+          Simulated ({sim.simPackSizeLabel} @ ₹{sim.newPrice})
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="w-4 border-t border-dashed border-gray-500 inline-block" />
@@ -95,22 +155,28 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
         </span>
       </div>
 
-      <div className="grid grid-cols-5 gap-2 items-end pt-4 pb-1 px-1 border-b border-gray-200">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
         {groups.map((g) => {
-          const localMax = Math.max(g.base, g.simVal, g.ly, 1) * 1.12;
-          const baseH = Math.max(8, (g.base / localMax) * maxBarH);
-          const simH = Math.max(8, (g.simVal / localMax) * maxBarH);
-          const lyBottom = (g.ly / localMax) * maxBarH;
+          const localMax = Math.max(g.base, g.simVal, g.ly, 1) * 1.15;
+          const baseH = Math.max(12, Math.round((g.base / localMax) * maxBarH));
+          const simH = Math.max(12, Math.round((g.simVal / localMax) * maxBarH));
+          const lyBottom = Math.min(maxBarH, Math.max(6, Math.round((g.ly / localMax) * maxBarH)));
+          const deltaColor =
+            g.toneVal > 0
+              ? 'text-[#15803D]'
+              : g.toneVal < 0
+                ? 'text-[#DC2626]'
+                : 'text-gray-600';
 
           return (
             <div
               key={g.key}
               onMouseEnter={() => setHoveredGroup(g.key)}
               onMouseLeave={() => setHoveredGroup(null)}
-              className="relative flex flex-col items-center cursor-default"
+              className="relative bg-[#FAFAFB] border border-gray-200/80 rounded-lg px-3 py-2.5 flex flex-col justify-between cursor-default"
             >
               {hoveredGroup === g.key && (
-                <div className="absolute -top-11 z-20 bg-[#1E1E22] text-white text-[10px] rounded-md px-2.5 py-1.5 shadow-md whitespace-nowrap pointer-events-none">
+                <div className="absolute -top-11 left-1/2 -translate-x-1/2 z-20 bg-[#1E1E22] text-white text-[10px] rounded-md px-2.5 py-1.5 shadow-md whitespace-nowrap pointer-events-none">
                   <div>
                     Base: <span className="font-semibold">{g.baseText}</span> · Sim:{' '}
                     <span className="font-semibold">{g.simText}</span>
@@ -119,246 +185,67 @@ export const BaseVsSimulatedChart: React.FC<BaseVsSimulatedChartProps> = ({
                 </div>
               )}
 
+              {/* Card Header with Metric & LY actual */}
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[11px] font-bold text-gray-800 truncate">
+                  {g.label}
+                </span>
+                <span className="text-[9.5px] text-gray-500 tabular-nums whitespace-nowrap">
+                  LY: {g.lyText}
+                </span>
+              </div>
+
+              {/* Plot Area with generous headroom and wide separation */}
               <div
-                className="relative flex items-end justify-center gap-1.5 w-full"
-                style={{ height: `${maxBarH + 22}px` }}
+                className="relative flex items-end justify-center gap-6 w-full px-6 border-b border-gray-200 pb-0.5"
+                style={{ height: `${maxBarH + 34}px` }}
               >
-                {/* LY dashed reference line */}
+                {/* LY dashed reference line tucked in left gutter */}
                 <div
-                  className="absolute left-1 right-1 border-t border-dashed border-gray-500/80 pointer-events-none z-10 flex items-center"
+                  className="absolute left-0 right-0 border-t border-dashed border-gray-300 pointer-events-none z-0"
                   style={{ bottom: `${lyBottom}px` }}
                 >
-                  <span className="text-[8px] font-medium text-gray-500 -translate-y-2 bg-white/85 px-0.5">
+                  <span className="absolute left-1 -top-3 text-[8px] font-semibold text-gray-400 bg-[#FAFAFB] px-0.5 leading-none">
                     LY
                   </span>
                 </div>
 
                 {/* Base Bar */}
-                <div className="flex flex-col items-center">
-                  <span className="text-[8.5px] text-gray-600 tabular-nums mb-1 whitespace-nowrap">
+                <div className="relative z-10 flex flex-col items-center min-w-[54px]">
+                  <span className="text-[10px] font-medium text-gray-700 tabular-nums mb-1 whitespace-nowrap bg-[#FAFAFB]/95 px-1 rounded leading-tight">
                     {g.baseText}
                   </span>
                   <div
-                    className="w-5 sm:w-6 bg-[#9CA3AF] rounded-t-[3px] transition-all duration-300"
+                    className="w-8 bg-[#9CA3AF] rounded-t-[3px] transition-all duration-300"
                     style={{ height: `${baseH}px` }}
                   />
                 </div>
 
                 {/* Simulated Bar */}
-                <div className="flex flex-col items-center">
-                  <span className="text-[8.5px] font-semibold text-gray-900 tabular-nums mb-1 whitespace-nowrap">
+                <div className="relative z-10 flex flex-col items-center min-w-[54px]">
+                  <span className="text-[10px] font-bold text-gray-900 tabular-nums mb-1 whitespace-nowrap bg-[#FAFAFB]/95 px-1 rounded leading-tight">
                     {g.simText}
                   </span>
                   <div
-                    className="w-5 sm:w-6 bg-[#E11923] rounded-t-[3px] transition-all duration-300"
+                    className="w-8 bg-[#E11923] rounded-t-[3px] transition-all duration-300"
                     style={{ height: `${simH}px` }}
                   />
+                </div>
+              </div>
+
+              {/* Change Summary Beneath */}
+              <div className="pt-2 text-center w-full tabular-nums">
+                <div className={`text-[11.5px] font-bold leading-tight ${deltaColor}`}>
+                  {g.primaryChangeText}
+                </div>
+                <div className="text-[10px] text-gray-500 mt-0.5 truncate">
+                  {g.absChangeText}
                 </div>
               </div>
             </div>
           );
         })}
       </div>
-
-      {/* Labels beneath baseline */}
-      <div className="grid grid-cols-5 gap-2 pt-2 px-1 text-center">
-        {groups.map((g) => {
-          const deltaPositive = g.deltaPct >= 0;
-          return (
-            <div key={`lbl-${g.key}`}>
-              <div className="text-[10.5px] font-medium text-gray-800 truncate">
-                {g.label}
-              </div>
-              <div
-                className={`text-[10px] font-semibold tabular-nums ${
-                  deltaPositive ? 'text-[#15803D]' : 'text-[#DC2626]'
-                }`}
-              >
-                {g.deltaPct > 0 ? '+' : ''}
-                {g.deltaPct.toFixed(1)}%
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-};
-
-interface WaterfallProps {
-  steps: WaterfallStep[];
-}
-
-export const GrossProfitWaterfallChart: React.FC<WaterfallProps> = ({
-  steps,
-}) => {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-
-  let running = 0;
-  const computed = steps.map((step) => {
-    if (step.type === 'total') {
-      running = step.value;
-      return {
-        ...step,
-        start: 0,
-        end: step.value,
-        low: 0,
-        high: step.value,
-      };
-    }
-    const start = running;
-    const end = running + step.value;
-    running = end;
-    return {
-      ...step,
-      start,
-      end,
-      low: Math.min(start, end),
-      high: Math.max(start, end),
-    };
-  });
-
-  const maxDataVal = Math.max(...computed.map((c) => c.high), 100_000);
-  const yMax = maxDataVal * 1.14;
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => yMax * f);
-
-  const svgW = 430;
-  const svgH = 200;
-  const padL = 56;
-  const padR = 14;
-  const padT = 22;
-  const padB = 34;
-  const chartW = svgW - padL - padR;
-  const chartH = svgH - padT - padB;
-
-  const yScale = (val: number) => padT + chartH - (val / yMax) * chartH;
-  const slotW = chartW / computed.length;
-  const barW = Math.min(44, slotW * 0.52);
-
-  return (
-    <div className="relative w-full">
-      <svg
-        viewBox={`0 0 ${svgW} ${svgH}`}
-        className="w-full h-auto overflow-visible select-none"
-      >
-        {/* Horizontal Y gridlines */}
-        {ticks.map((t, i) => {
-          const y = yScale(t);
-          return (
-            <g key={i}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={svgW - padR}
-                y2={y}
-                stroke="#F3F4F6"
-                strokeWidth="1"
-              />
-              <text
-                x={padL - 6}
-                y={y + 3}
-                textAnchor="end"
-                className="fill-gray-400 text-[9px] tabular-nums"
-              >
-                {formatCompactCurrency(t)}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Baseline */}
-        <line
-          x1={padL}
-          y1={yScale(0)}
-          x2={svgW - padR}
-          y2={yScale(0)}
-          stroke="#E5E7EB"
-          strokeWidth="1"
-        />
-
-        {/* Connector lines & Bars */}
-        {computed.map((item, idx) => {
-          const cx = padL + idx * slotW + slotW / 2;
-          const x = cx - barW / 2;
-          const yTop = yScale(item.high);
-          const yBottom = yScale(item.low);
-          const barH = Math.max(3, yBottom - yTop);
-
-          const fill =
-            item.type === 'total'
-              ? '#1F242D'
-              : item.type === 'negative'
-                ? '#DC2626'
-                : '#16A34A';
-
-          const prev = idx > 0 ? computed[idx - 1] : null;
-          const prevXRight =
-            idx > 0 ? padL + (idx - 1) * slotW + slotW / 2 + barW / 2 : 0;
-          const connectY = prev ? yScale(prev.end) : 0;
-
-          const valLabel =
-            item.type === 'total'
-              ? formatCompactCurrency(item.value)
-              : formatCompactCurrency(item.value, true);
-
-          const words = item.label.split(' ');
-          const line1 = words.slice(0, Math.ceil(words.length / 2)).join(' ');
-          const line2 = words.slice(Math.ceil(words.length / 2)).join(' ');
-
-          return (
-            <g
-              key={item.label}
-              onMouseEnter={() => setHoveredIdx(idx)}
-              onMouseLeave={() => setHoveredIdx(null)}
-              className="cursor-default"
-            >
-              {prev && (
-                <line
-                  x1={prevXRight}
-                  y1={connectY}
-                  x2={x}
-                  y2={connectY}
-                  stroke="#D1D5DB"
-                  strokeDasharray="2 2"
-                  strokeWidth="1"
-                />
-              )}
-              <rect
-                x={x}
-                y={yTop}
-                width={barW}
-                height={barH}
-                rx={2}
-                fill={fill}
-                opacity={hoveredIdx === idx ? 0.85 : 1}
-              />
-              <text
-                x={cx}
-                y={yTop - 5}
-                textAnchor="middle"
-                className="fill-gray-800 text-[9.5px] font-semibold tabular-nums"
-              >
-                {valLabel}
-              </text>
-              <text
-                x={cx}
-                y={svgH - 18}
-                textAnchor="middle"
-                className="fill-gray-600 text-[9px]"
-              >
-                <tspan x={cx} dy="0">
-                  {line1}
-                </tspan>
-                {line2 && (
-                  <tspan x={cx} dy="10">
-                    {line2}
-                  </tspan>
-                )}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
     </div>
   );
 };

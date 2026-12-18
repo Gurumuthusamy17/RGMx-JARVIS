@@ -1,6 +1,6 @@
-export type StateFilter = 'Telangana' | 'Uttar Pradesh';
-export type CategoryFilter = 'Sparkling' | 'Juices & Hydration';
-export type PackTypeFilter = 'All' | '600 - 750 ml' | '2 L';
+export type StateFilter = 'Telangana';
+export type CategoryFilter = 'Sparkling';
+export type PackTypeFilter = 'All' | 'PET 750.00ML' | 'PET 2.25L';
 export type TabId = 'assistant' | 'simulator' | 'insights';
 
 export interface GlobalFilters {
@@ -9,7 +9,7 @@ export interface GlobalFilters {
   packType: PackTypeFilter;
 }
 
-export type PackFormat = '600 - 750 ml' | '2 L';
+export type PackFormat = 'PET 750.00ML' | 'PET 2.25L';
 export type AgreementLevel = 'High' | 'Medium' | 'Low';
 export type ReadinessStatus = 'Ready' | 'Survey-led';
 
@@ -125,6 +125,35 @@ export interface WaterfallStep {
   type: 'total' | 'negative' | 'positive';
 }
 
+export type ChangeType = 'price' | 'packSize';
+
+export type ScenarioPresetId =
+  | 'q2-740-price-up'
+  | 'q3-740-to-600-all'
+  | 'q4-740-to-600-tu-sprite'
+  | 'q5-225l-price-up';
+
+export interface ValueChainLineItem {
+  label: string;
+  entity: 'Market / Case' | 'CCI Operating Unit' | 'Bottler' | 'Total System';
+  baseValue: string;
+  simValue: string;
+  absChange: string;
+  pctChange: string;
+  changeTone?: 'positive' | 'negative' | 'neutral';
+  rowTone?: 'default' | 'cream' | 'blue' | 'subtotal';
+}
+
+export interface SimulationInsightItem {
+  category:
+    | 'KEY PERFORMANCE IMPACT'
+    | 'VOLUME MOVEMENT'
+    | 'VALUE CHAIN IMPACT'
+    | 'RECOMMENDED ACTION';
+  summary: string;
+  tone: 'positive' | 'negative' | 'neutral';
+}
+
 export type VolumeSourcingSectionKey = 'internal' | 'competition' | 'category';
 
 export interface VolumeSourcingSkuItem {
@@ -147,6 +176,13 @@ export interface VolumeSourcingSection {
 
 export interface SimulationResult {
   sku: SkuRecord;
+  scenarioId?: ScenarioPresetId;
+  scenarioTitle: string;
+  brandScopeLabel: string;
+  selectedBrands?: string[];
+  changeType: ChangeType;
+  basePackSizeLabel: string;
+  simPackSizeLabel: string;
   currentPrice: number;
   newPrice: number;
   priceChangePct: number;
@@ -199,6 +235,11 @@ export interface SimulationResult {
   lyNsvInr: number;
   nsvDeltaInr: number;
 
+  baseCciGpInr: number;
+  simCciGpInr: number;
+  cciGpDeltaInr: number;
+  cciGpImpactPct: number;
+
   baseBottlerGpInr: number;
   simBottlerGpInr: number;
   lyBottlerGpInr: number;
@@ -231,6 +272,8 @@ export interface SimulationResult {
   portfolioWaterfall: WaterfallStep[];
   skuWaterfallInr: WaterfallStep[];
   portfolioWaterfallInr: WaterfallStep[];
+  valueChainRows: ValueChainLineItem[];
+  insights: SimulationInsightItem[];
   volumeSourceTitle: string;
   volumeSourceSubtitle: string;
   volumeSources: SourceOfVolumeItem[];
@@ -273,14 +316,18 @@ export interface QuickScenarioPreset {
   skuId: string;
   label: string;
   targetPrice: number;
+  presetId?: ScenarioPresetId;
+  changeType?: ChangeType;
+  brandScope?: string;
+  defaultBrands?: string[];
+  basePackSize?: string;
+  simPackSize?: string;
+  basePrice?: number;
 }
 
 export interface BusinessObjective {
   id: string;
   label: string;
-  calloutBadge: string;
-  calloutBody: string;
-  dataNote: string;
   questions: {
     id: string;
     template: string;
@@ -298,6 +345,8 @@ export interface ChatFollowUp {
   openSimulator?: {
     skuId: string;
     targetPrice: number;
+    presetId?: ScenarioPresetId;
+    selectedBrands?: string[];
   };
   openInsights?: boolean;
 }
@@ -321,6 +370,90 @@ export interface ChatComparisonChart {
   items: ChatComparisonChartItem[];
 }
 
+export interface RoleOfPackHhpPeriod {
+  periodLabel: string;
+  priceTag: string;
+  valuePct: number;
+}
+
+export interface RoleOfPackHhpFreqCluster {
+  region: string;
+  values: [number, number, number, number]; // MAT Aug'22, Aug'23, Aug'24, Aug'25
+}
+
+export interface RoleOfPackMarketShareRow {
+  state: string;
+  isPrimary?: boolean;
+  isTotal?: boolean;
+  ytd23ValMs: string;
+  ytd24ValMs: string;
+  ytd24Tone?: 'positive' | 'negative' | 'neutral';
+  ytd25ValMs: string;
+  ytd25Tone?: 'positive' | 'negative' | 'neutral';
+  pciConfig: string;
+  campaConfig: string;
+}
+
+export interface RoleOfPackDistRow {
+  state: string;
+  isPrimary?: boolean;
+  isTotal?: boolean;
+  cciNdDelta: string;
+  cciNdVal?: number;
+  cciWdDelta: string;
+  cciWdVal?: number;
+  compGainer: string;
+  compNdDelta: string;
+  compNdVal?: number;
+  compWdDelta: string;
+  compWdVal?: number;
+}
+
+export interface RoleOfPackSectionData {
+  id: '740ml' | '2.25l';
+  packTypeLabel: 'OTG' | 'Party';
+  sectionTitle: string;
+  mrpDisplay: string;
+  roleDescription: string;
+  roleOccasions: string;
+  txnShareDisplay: string;
+  txnShareChgDisplay: string;
+  txnShareChgPositive: boolean;
+  volumeDisplay: string;
+  gpPctDisplay: string;
+  gpPerPcDisplay: string;
+  hhpPenetrationTitle: string;
+  hhpPenetrationPeriods: RoleOfPackHhpPeriod[];
+  hhpFrequencyTitle: string;
+  hhpFrequencyClusters: RoleOfPackHhpFreqCluster[];
+  primaryTxnHeadline: string;
+  primaryTxnSeriesLabel?: string;
+  primaryTxnMonthly: number[]; // Jan-25..Nov-25
+  primaryMatMonthly: number[]; // 12 MAT Txn Gr JAN..NOV
+  secondaryBillingHeadline: string;
+  secondaryBilling2023: number[]; // K outlets Jan-25..Nov-25
+  secondaryBilling2024: number[];
+  secondaryBilling2025: number[];
+  marketShareBanner: string;
+  marketShareFootnote?: string;
+  marketShareRows: RoleOfPackMarketShareRow[];
+  distributionBanner: string;
+  distributionRows: RoleOfPackDistRow[];
+}
+
+export interface RoleOfPackDashboardData {
+  defaultPackTab?: '740ml' | '2.25l';
+  sections: [RoleOfPackSectionData, RoleOfPackSectionData];
+  executiveSummaryBullets: string[];
+}
+
+export interface ChatSimulationPayload {
+  presetId: ScenarioPresetId;
+  availableBrands: string[];
+  defaultBrands: string[];
+  initialResult: SimulationResult;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'jarvis' | 'user';
@@ -335,6 +468,8 @@ export interface ChatMessage {
   }[];
   chart?: ChatComparisonChart;
   table?: ChatResponseTable;
+  roleOfPackDashboard?: RoleOfPackDashboardData;
+  simulationCard?: ChatSimulationPayload;
   followUps?: ChatFollowUp[];
   timestamp: string;
 }

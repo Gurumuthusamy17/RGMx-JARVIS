@@ -36,7 +36,7 @@ export const DataInsightsView: React.FC<DataInsightsViewProps> = ({
 
   const packScopeDesc =
     filters.packType === 'All'
-      ? `${filters.category} · 600 - 750 ml and 2 L`
+      ? `${filters.category} · PET 750.00ML and PET 2.25L`
       : `${filters.category} · ${filters.packType}`;
 
   const maxElasticityAbs = Math.max(
@@ -148,7 +148,7 @@ export const DataInsightsView: React.FC<DataInsightsViewProps> = ({
             <tbody>
               {data.skus.map((sku) => {
                 const packBadge =
-                  sku.pack === '600 - 750 ml'
+                  sku.pack === 'PET 750.00ML'
                     ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#DBEAFE]'
                     : 'bg-[#ECFDF3] text-[#15803D] border-[#BBF7D0]';
                 const agreementBadge =
@@ -261,7 +261,7 @@ export const DataInsightsView: React.FC<DataInsightsViewProps> = ({
                     onMouseEnter={() => setHoveredSkuId(sku.id)}
                     onMouseLeave={() => setHoveredSkuId(null)}
                     onClick={() => onSelectSkuForSim(sku)}
-                    className="grid grid-cols-[118px_1fr] items-center gap-2.5 cursor-pointer group"
+                    className="grid grid-cols-[155px_1fr] items-center gap-2.5 cursor-pointer group"
                   >
                     <span className="text-right text-[11px] text-gray-700 group-hover:text-[#E11923] truncate">
                       {sku.name}
@@ -288,7 +288,7 @@ export const DataInsightsView: React.FC<DataInsightsViewProps> = ({
             </div>
 
             {/* X-axis scale */}
-            <div className="grid grid-cols-[118px_1fr] gap-2.5 mt-2 pt-1 border-t border-gray-100">
+            <div className="grid grid-cols-[155px_1fr] gap-2.5 mt-2 pt-1 border-t border-gray-100">
               <div />
               <div className="flex justify-between text-[10px] text-gray-400 tabular-nums">
                 <span>-0</span>
@@ -317,13 +317,13 @@ export const DataInsightsView: React.FC<DataInsightsViewProps> = ({
                 (sku.pricePerLitre / maxPricePerLitre) * 100
               );
               const barColor =
-                sku.pack === '2 L' ? 'bg-[#25589E]' : 'bg-[#1D7A32]';
+                sku.pack === 'PET 2.25L' ? 'bg-[#25589E]' : 'bg-[#1D7A32]';
 
               return (
                 <div
                   key={`ladder-${sku.id}`}
                   onClick={() => onSelectSkuForSim(sku)}
-                  className="grid grid-cols-[118px_1fr] items-center gap-2.5 cursor-pointer group"
+                  className="grid grid-cols-[155px_1fr] items-center gap-2.5 cursor-pointer group"
                 >
                   <span className="text-right text-[11px] text-gray-700 group-hover:text-[#111827] truncate">
                     {sku.name}

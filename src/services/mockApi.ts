@@ -10,12 +10,16 @@ import {
   GlobalFilters,
   InsightsDatasetResponse,
   QuickScenarioPreset,
+  RoleOfPackDashboardData,
+  RoleOfPackSectionData,
   SavedScenario,
+  ScenarioPresetId,
   SimulationResult,
   SkuRecord,
 } from '../types/rgm';
 import {
   buildSkuCatalog,
+  computePresetScenario,
   computeSimulation,
   snapToTestedPrice,
 } from './simulationEngine';
@@ -43,9 +47,10 @@ export function filterSkus(filters: GlobalFilters): SkuRecord[] {
   return SKU_CATALOG.filter((sku) => {
     if (sku.state !== filters.state) return false;
     if (sku.category !== filters.category) return false;
-    if (filters.packType === '600 - 750 ml' && sku.pack !== '600 - 750 ml')
+    if (filters.packType === 'PET 750.00ML' && sku.pack !== 'PET 750.00ML')
       return false;
-    if (filters.packType === '2 L' && sku.pack !== '2 L') return false;
+    if (filters.packType === 'PET 2.25L' && sku.pack !== 'PET 2.25L')
+      return false;
     return true;
   });
 }
@@ -114,6 +119,20 @@ export async function runPriceSimulation(
   return computeSimulation(sku, requestedPrice);
 }
 
+export async function runPresetSimulation(
+  filters: GlobalFilters,
+  presetId: ScenarioPresetId,
+  selectedBrands?: string[]
+): Promise<SimulationResult> {
+  await delay(140);
+  const stateSkus = SKU_CATALOG.filter((s) => s.state === filters.state);
+  return computePresetScenario(
+    stateSkus.length > 0 ? stateSkus : SKU_CATALOG,
+    presetId,
+    selectedBrands
+  );
+}
+
 function readStoredScenarios(): SavedScenario[] {
   try {
     const raw = window.localStorage.getItem(SCENARIOS_STORAGE_KEY);
@@ -122,11 +141,13 @@ function readStoredScenarios(): SavedScenario[] {
     if (Array.isArray(parsed)) {
       const valid = parsed
         .map((item) =>
-          item?.state === 'Telengana' ? { ...item, state: 'Telangana' } : item
+          item?.state === 'Telengana' || item?.state === 'Uttar Pradesh'
+            ? { ...item, state: 'Telangana' }
+            : item
         )
         .filter(
           (item) =>
-            (item?.state === 'Telangana' || item?.state === 'Uttar Pradesh') &&
+            item?.state === 'Telangana' &&
             SKU_CATALOG.some((s) => s.id === item?.skuId)
         );
       inMemoryScenariosFallback = valid;
@@ -170,7 +191,7 @@ export async function saveScenario(
   const entry: SavedScenario = {
     id: `${sim.sku.id}-${sim.newPrice}-${Date.now()}`,
     name: `${sim.sku.name} ₹${sim.currentPrice} → ₹${sim.newPrice}`,
-    owner: 'RGM Lead (Sangam Beverages)',
+    owner: 'RGM Lead (Telangana)',
     createdAt: new Date().toISOString().slice(0, 10),
     version: `v${current.length + 1}.0`,
     skuId: sim.sku.id,
@@ -561,6 +582,157 @@ function buildSimulationChart(sim: SimulationResult): ChatComparisonChart {
   };
 }
 
+function buildTelanganaRoleOfPackDashboard(
+  defaultPackTab: '740ml' | '2.25l' = '740ml'
+): RoleOfPackDashboardData {
+  const secA: RoleOfPackSectionData = {
+    id: '740ml',
+    packTypeLabel: 'OTG',
+    sectionTitle: '740ml at INR 40 (OTG)',
+    mrpDisplay: 'INR 40',
+    roleDescription: 'Upsize pack for on-the-go & solus consumption',
+    roleOccasions: 'Individual / duo refreshment, immediate & solus at-home',
+    txnShareDisplay: '64.9%',
+    txnShareChgDisplay: '(-4.6%)',
+    txnShareChgPositive: false,
+    volumeDisplay: '75M UC',
+    gpPctDisplay: '29.6%',
+    gpPerPcDisplay: 'INR 151',
+    hhpPenetrationTitle: 'Stable despite pack price changes',
+    hhpPenetrationPeriods: [
+      { periodLabel: "MAT Aug'22", priceTag: '750 at 40', valuePct: 14 },
+      { periodLabel: "MAT Aug'23", priceTag: '750 at 40', valuePct: 14 },
+      { periodLabel: "MAT Aug'24", priceTag: '600 at 40', valuePct: 15 },
+      { periodLabel: "MAT Aug'25", priceTag: '740 at 40', valuePct: 15 },
+    ],
+    hhpFrequencyTitle: 'Telangana HH purchase frequency rising (2.5 → 3.3)',
+    hhpFrequencyClusters: [
+      { region: 'Telangana', values: [2.5, 2.4, 3.0, 3.3] },
+    ],
+    primaryTxnHeadline: "Telangana YTD Nov'25 Pack txn growth @ -2.5%",
+    primaryTxnSeriesLabel: 'Change to 740ml',
+    primaryTxnMonthly: [-9, 5, 7, -10, -10, -14, 13, 13, -3, 3, -8],
+    primaryMatMonthly: [-3, -3, -2, -4, -6, -7, -5, -4, -3, -2, -3],
+    secondaryBillingHeadline:
+      'Telangana: 25% (~150K) of billed outlets lost in last 2 years',
+    secondaryBilling2023: [338, 409, 492, 480, 487, 535, 461, 416, 455, 396, 364],
+    secondaryBilling2024: [252, 318, 389, 385, 394, 418, 336, 322, 349, 304, 281],
+    secondaryBilling2025: [197, 247, 307, 323, 333, 311, 252, 246, 278, 250, 229],
+    marketShareBanner: 'Telangana share loss: 94.7% (YTD\'24) to 91.3% (YTD\'25)',
+    marketShareFootnote:
+      '*In Telangana, PCI 750ml at INR 40 mix is shifting towards 400ml at INR 20',
+    marketShareRows: [
+      {
+        state: 'Telangana (TLG)',
+        isPrimary: true,
+        ytd23ValMs: '91.9%',
+        ytd24ValMs: '94.7%',
+        ytd24Tone: 'positive',
+        ytd25ValMs: '91.3%',
+        ytd25Tone: 'negative',
+        pciConfig: '400@20*',
+        campaConfig: '500@20',
+      },
+    ],
+    distributionBanner:
+      'Telangana: Value competition scaling INR 20, CCI drops WD (-4.1)',
+    distributionRows: [
+      {
+        state: 'Telangana (TLG)',
+        isPrimary: true,
+        cciNdDelta: '1.6',
+        cciNdVal: 1.6,
+        cciWdDelta: '-4.1',
+        cciWdVal: -4.1,
+        compGainer: 'Campa',
+        compNdDelta: '7.4',
+        compNdVal: 7.4,
+        compWdDelta: '12.2',
+        compWdVal: 12.2,
+      },
+    ],
+  };
+
+  const secB: RoleOfPackSectionData = {
+    id: '2.25l',
+    packTypeLabel: 'Party',
+    sectionTitle: '2.25L at INR 100 (Party)',
+    mrpDisplay: 'INR 100',
+    roleDescription: 'Upsize pack – At Home sharing',
+    roleOccasions: 'Family meals, home gatherings & multi-occasion stock-up',
+    txnShareDisplay: '72.5%',
+    txnShareChgDisplay: '(+0.9%)',
+    txnShareChgPositive: true,
+    volumeDisplay: '134M UC',
+    gpPctDisplay: '30.5%',
+    gpPerPcDisplay: 'INR 145',
+    hhpPenetrationTitle: 'Stable across price ranges',
+    hhpPenetrationPeriods: [
+      { periodLabel: "MAT Aug'22", priceTag: '2.25 at 99', valuePct: 14 },
+      { periodLabel: "MAT Aug'23", priceTag: '2.25 at 99', valuePct: 17 },
+      { periodLabel: "MAT Aug'24", priceTag: '2.25 at 100', valuePct: 18 },
+      { periodLabel: "MAT Aug'25", priceTag: '2.25 at 100', valuePct: 17 },
+    ],
+    hhpFrequencyTitle: 'Telangana HH purchase frequency growing (3.0 → 3.9)',
+    hhpFrequencyClusters: [
+      { region: 'Telangana', values: [3.0, 3.4, 3.6, 3.9] },
+    ],
+    primaryTxnHeadline: "Telangana YTD Nov'25 Pack txn growth @ -3.0%",
+    primaryTxnSeriesLabel: 'Party',
+    primaryTxnMonthly: [-25, 29, 18, 1, 0, -15, 7, 4, -6, -18, -20],
+    primaryMatMonthly: [9, 10, 11, 7, 4, 2, 3, 3, 2, -1, -2],
+    secondaryBillingHeadline:
+      'Telangana: ~100K billed outlets dropped in last 2 years',
+    secondaryBilling2023: [288, 324, 389, 383, 398, 440, 350, 324, 357, 312, 279],
+    secondaryBilling2024: [226, 268, 329, 324, 336, 348, 271, 258, 304, 259, 236],
+    secondaryBilling2025: [179, 228, 290, 279, 291, 268, 210, 213, 275, 222, 205],
+    marketShareBanner: 'Telangana share strengthens to 99.1% in YTD\'25',
+    marketShareRows: [
+      {
+        state: 'Telangana (TLG)',
+        isPrimary: true,
+        ytd23ValMs: '98.0%',
+        ytd24ValMs: '98.7%',
+        ytd24Tone: 'positive',
+        ytd25ValMs: '99.1%',
+        ytd25Tone: 'positive',
+        pciConfig: '2.25L@100',
+        campaConfig: '2L@80',
+      },
+    ],
+    distributionBanner:
+      'Telangana: CCI loses WD (-3.5) despite ND gain (+5.7)',
+    distributionRows: [
+      {
+        state: 'Telangana (TLG)',
+        isPrimary: true,
+        cciNdDelta: '5.7',
+        cciNdVal: 5.7,
+        cciWdDelta: '-3.5',
+        cciWdVal: -3.5,
+        compGainer: 'Campa',
+        compNdDelta: '-0.1',
+        compNdVal: -0.1,
+        compWdDelta: '0.8',
+        compWdVal: 0.8,
+      },
+    ],
+  };
+
+  return {
+    defaultPackTab,
+    sections: [secA, secB],
+    executiveSummaryBullets: [
+      'In Telangana, 740ml at INR 40 serves as the upsize on-the-go & solus at-home engine (64.9% txn share, -4.6%; 75M UC; 29.6% GP%, INR 151 GP/PC).',
+      'In Telangana, 2.25L at INR 100 anchors at-home sharing (72.5% txn share, +0.9%; 134M UC; 30.5% GP%, INR 145 GP/PC).',
+      "Telangana HHP penetration held steady at 15% (740ml) and 17% (2.25L) through MAT Aug'25, while purchase frequency climbed to 3.3x and 3.9x.",
+      "Telangana primary transactions dipped YTD Nov'25 (-2.5% on 740ml; -3.0% on 2.25L) alongside ~150K and ~100K billed outlet losses over 2 years.",
+      'In Telangana, 740ml value share dropped from 94.7% to 91.3% as CCI WD fell -4.1 pts and Campa (500@20) expanded +12.2 pts WD.',
+      '2.25L strengthened Telangana value share to 99.1% (+0.4 pts YoY) despite a -3.5 pt CCI WD dip, with selective pressure from Campa 2L@80.',
+    ],
+  };
+}
+
 export async function askJarvisAssistant(
   filters: GlobalFilters,
   rawQuery: string,
@@ -568,12 +740,7 @@ export async function askJarvisAssistant(
 ): Promise<ChatMessage> {
   await delay(240);
   const q = rawQuery.toLowerCase();
-  const effectiveFilters: GlobalFilters =
-    q.includes('telangana') || q.includes('telengana')
-      ? { ...filters, state: 'Telangana' }
-      : q.includes('uttar pradesh')
-        ? { ...filters, state: 'Uttar Pradesh' }
-        : filters;
+  const effectiveFilters: GlobalFilters = { ...filters, state: 'Telangana' };
 
   const skus = filterSkus(effectiveFilters);
   const allStateSkus = SKU_CATALOG.filter(
@@ -802,7 +969,7 @@ export async function askJarvisAssistant(
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `In ${filters.state} (${filters.category} · ${filters.packType === 'All' ? 'All packs' : filters.packType}), ${top3[0].name} is the most price-sensitive pack (recommended elasticity ${top3[0].recommendedElasticity}), followed by ${top3[1]?.name ?? 'N/A'} (${top3[1]?.recommendedElasticity ?? ''}) and ${top3[2]?.name ?? 'N/A'} (${top3[2]?.recommendedElasticity ?? ''}). Across the portfolio, 600 - 750 ml packs show sharper price sensitivity than 2 L take-home packs such as ${least.name} (${least.recommendedElasticity}).`,
+      text: `In ${filters.state} (${filters.category} · ${filters.packType === 'All' ? 'All packs' : filters.packType}), ${top3[0].name} is the most price-sensitive pack (recommended elasticity ${top3[0].recommendedElasticity}), followed by ${top3[1]?.name ?? 'N/A'} (${top3[1]?.recommendedElasticity ?? ''}) and ${top3[2]?.name ?? 'N/A'} (${top3[2]?.recommendedElasticity ?? ''}). Across the portfolio, PET 750.00ML packs show sharper price sensitivity than PET 2.25L take-home packs such as ${least.name} (${least.recommendedElasticity}).`,
       metaLine: `${filters.state} · Ranked by blended Sales + Conjoint Survey elasticity · Baseline KPIs shown for ${pool.length} packs in scope`,
       highlights: buildPortfolioBaselineKpis(pool),
       table: {
@@ -840,9 +1007,110 @@ export async function askJarvisAssistant(
     };
   }
 
-  // Q4 or Q5: HHP & Nielsen portfolio / households & repeat
+  // New Q1: Pack Performance / Penetration Analysis — "How is my OTG (or Party) pack performing?"
   if (
+    questionId === 'q1-pack-perf' ||
     questionId === 'q4' ||
+    q.includes('otg') ||
+    (q.includes('party') && q.includes('performing')) ||
+    (q.includes('pack') && q.includes('performing')) ||
+    q.includes('2.25l at inr 100') ||
+    (q.includes('distinct roles') && q.includes('performing'))
+  ) {
+    const defaultPack: '740ml' | '2.25l' =
+      q.includes('party') && !q.includes('otg') ? '2.25l' : '740ml';
+    const dashboard = buildTelanganaRoleOfPackDashboard(defaultPack);
+
+    return {
+      id: `msg-${Date.now()}`,
+      sender: 'jarvis',
+      timestamp: nowTime(),
+      text: `Telangana Sparkling Pack Performance (HHP & Nielsen) — switch between OTG (740ml at INR 40) and Party (2.25L at INR 100) below.`,
+      metaLine:
+        'Telangana · Sparkling Portfolio · Kantar HHP, NSR 2.0, KOINE & Nielsen',
+      roleOfPackDashboard: dashboard,
+      followUps: [
+        {
+          label: 'Simulate Q2: 740ml ₹35 → ₹40 (Coca-Cola)',
+          openSimulator: {
+            skuId: 'coca-cola-750',
+            targetPrice: 40,
+            presetId: 'q2-740-price-up',
+            selectedBrands: ['Coca-Cola'],
+          },
+        },
+        {
+          label: 'Simulate Q5: 2.25L ₹90 → ₹100 (Sprite)',
+          openSimulator: {
+            skuId: 'sprite-2l',
+            targetPrice: 100,
+            presetId: 'q5-225l-price-up',
+            selectedBrands: ['Sprite'],
+          },
+        },
+      ],
+    };
+  }
+
+  // New Q2–Q5: Predefined Simulation Questions
+  const detectedPresetId: ScenarioPresetId | undefined =
+    questionId === 'q2-740-price-up' ||
+    questionId === 'q3-740-to-600-all' ||
+    questionId === 'q4-740-to-600-tu-sprite' ||
+    questionId === 'q5-225l-price-up'
+      ? questionId
+      : q.includes('740ml') && q.includes('600ml') && (q.includes('thums') || q.includes('sprite'))
+        ? 'q4-740-to-600-tu-sprite'
+        : q.includes('740ml') && q.includes('600ml')
+          ? 'q3-740-to-600-all'
+          : q.includes('740ml') && q.includes('35') && q.includes('40')
+            ? 'q2-740-price-up'
+            : q.includes('2.25l') && q.includes('90') && q.includes('100')
+              ? 'q5-225l-price-up'
+              : undefined;
+
+  if (detectedPresetId) {
+    const availableBrands =
+      detectedPresetId === 'q4-740-to-600-tu-sprite'
+        ? ['Thums Up', 'Sprite']
+        : ['Coca-Cola', 'Limca', 'Sprite', 'Thums Up', 'Fanta'];
+    const defaultBrands =
+      detectedPresetId === 'q4-740-to-600-tu-sprite'
+        ? ['Thums Up']
+        : ['Coca-Cola'];
+    const sim = await runPresetSimulation(
+      effectiveFilters,
+      detectedPresetId,
+      defaultBrands
+    );
+    return {
+      id: `msg-${Date.now()}`,
+      sender: 'jarvis',
+      timestamp: nowTime(),
+      text: `${sim.changeType === 'packSize' ? 'Pack size change' : 'Price change'} simulation in ${effectiveFilters.state}. Select a brand on the top bar below to inspect its brand summary, KPIs, volume sourcing, and value chain.`,
+      metaLine: `${effectiveFilters.state} · Single-Brand Simulation View`,
+      simulationCard: {
+        presetId: detectedPresetId,
+        availableBrands,
+        defaultBrands,
+        initialResult: sim,
+      },
+      followUps: [
+        {
+          label: `Open "${sim.scenarioTitle}" in Price Simulator`,
+          openSimulator: {
+            skuId: sim.sku.id,
+            targetPrice: sim.newPrice,
+            presetId: detectedPresetId,
+            selectedBrands: defaultBrands,
+          },
+        },
+      ],
+    };
+  }
+
+  // Q5, q-hhp-3, q-hhp-4 or general HHP & Nielsen portfolio queries
+  if (
     questionId === 'q5' ||
     questionId === 'q-hhp-3' ||
     questionId === 'q-hhp-4' ||
@@ -903,7 +1171,7 @@ export async function askJarvisAssistant(
           },
         },
         {
-          label: 'Simulate Thums Up 750ml ₹40 → ₹35',
+          label: 'Simulate Thums Up PET 750.00ML ₹40 → ₹35',
           openSimulator: { skuId: 'thums-up-750', targetPrice: 35 },
         },
         {
@@ -943,10 +1211,10 @@ export async function askJarvisAssistant(
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `In ${filters.state}, the ₹/litre price ladder steps cleanly down as pack size increases across 600 - 750 ml and 2 L: 600ml sits at ₹63/L, 750ml at ₹53/L (-16% per litre), and 2 L at ₹45/L (-15% vs 750ml). For Gross Profit expansion, ${gpUpside.name} shows the strongest upside (+${upsideSim.bottlerGpImpactPct.toFixed(1)}% Bottler GP / ${formatCompactCurrency(upsideSim.bottlerGpDeltaInr, true)} and ${fmtSignPct(upsideSim.systemGpImpactPct)} System GP at ₹${gpUpside.gpBestPrice}).`,
+      text: `In ${filters.state}, the ₹/litre price ladder steps cleanly down as pack size increases across PET 750.00ML and PET 2.25L: PET 750.00ML sits at ₹53/L, while PET 2.25L sits at ₹40/L (-25% vs PET 750.00ML). For Gross Profit expansion, ${gpUpside.name} shows the strongest upside (+${upsideSim.bottlerGpImpactPct.toFixed(1)}% Bottler GP / ${formatCompactCurrency(upsideSim.bottlerGpDeltaInr, true)} and ${fmtSignPct(upsideSim.systemGpImpactPct)} System GP at ₹${gpUpside.gpBestPrice}).`,
       metaLine: isUpsideQuery
         ? `${filters.state} · Top GP-upside scenario: ${gpUpside.name} ₹${gpUpside.shelfPrice} → ₹${gpUpside.gpBestPrice}`
-        : `${filters.state} · Pack-Price Ladder (600 - 750 ml & 2 L) · Baseline KPIs for ${pool.length} packs in scope`,
+        : `${filters.state} · Pack-Price Ladder (PET 750.00ML & PET 2.25L) · Baseline KPIs for ${pool.length} packs in scope`,
       highlights: isUpsideQuery
         ? buildSimulationKpiHighlights(upsideSim)
         : buildPortfolioBaselineKpis(pool),

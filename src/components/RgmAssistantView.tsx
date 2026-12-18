@@ -4,7 +4,14 @@ import {
   askJarvisAssistant,
   fetchBusinessObjectives,
 } from '../services/mockApi';
-import { BusinessObjective, ChatMessage, GlobalFilters } from '../types/rgm';
+import {
+  BusinessObjective,
+  ChatMessage,
+  GlobalFilters,
+  ScenarioPresetId,
+} from '../types/rgm';
+import { RoleOfPackDashboard } from './RoleOfPackDashboard';
+import { AgenticSimulationCard } from './AgenticSimulationCard';
 
 interface RgmAssistantViewProps {
   filters: GlobalFilters;
@@ -12,7 +19,12 @@ interface RgmAssistantViewProps {
   onObjectiveChange: (id: string) => void;
   messages: ChatMessage[];
   onMessagesChange: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
-  onOpenSimulator: (skuId: string, targetPrice: number) => void;
+  onOpenSimulator: (
+    skuId: string,
+    targetPrice: number,
+    presetId?: ScenarioPresetId,
+    selectedBrands?: string[]
+  ) => void;
   onOpenInsights: () => void;
 }
 
@@ -49,12 +61,7 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
   const packLabel =
     filters.packType === 'All' ? 'All packs' : filters.packType;
 
-  const headerSubtitle =
-    !activeObjective ||
-    activeObjective.id === 'price affordability' ||
-    activeObjective.id === 'price-affordability'
-      ? 'Price & Affordability'
-      : activeObjective.label;
+  const headerSubtitle = activeObjective?.label ?? 'Price change';
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -123,20 +130,6 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
               </select>
               <ChevronDown className="w-4 h-4 text-gray-500 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
             </div>
-
-            {activeObjective && (
-              <div className="bg-[#FDF2F2] border border-[#F5D0D0] rounded-lg p-3 text-[11px] leading-relaxed text-gray-700">
-                <p>
-                  <span className="font-semibold text-[#C81E1E]">
-                    {activeObjective.calloutBadge}
-                  </span>{' '}
-                  {activeObjective.calloutBody}
-                </p>
-                <p className="mt-2 text-[10px] italic text-gray-500 leading-snug">
-                  {activeObjective.dataNote}
-                </p>
-              </div>
-            )}
           </div>
 
           {/* Questions for this objective */}
@@ -214,8 +207,7 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
                 Jarvis
               </div>
               <p className="text-[12.5px] text-gray-800 leading-relaxed">
-                Hello, I&apos;m <span className="font-semibold">Jarvis</span>, the RGM assistant for Coca-Cola India. I can help with{' '}
-                <span className="font-semibold">Price &amp; Affordability</span>: how sensitive our packs are to price, and what happens to volume, NSV and gross profit when a price changes, and how our packs are doing with shoppers (HHP) and in stores (Nielsen). Pick a question on the left or type below.
+                Hello, I&apos;m <span className="font-semibold">Jarvis</span>, the RGM assistant for Coca-Cola India ({filters.state}). Select a business objective on the left — <span className="font-semibold">Price change</span>, <span className="font-semibold">Pack size change</span>, or <span className="font-semibold">Pack performance study</span> — and click a question or type below.
               </p>
               <p className="text-[10.5px] text-gray-400 mt-2 mb-3">
                 {filters.state} · {packLabel} · Per average month · Base Scenario = model at today&apos;s price
@@ -252,7 +244,11 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
               return (
                 <div
                   key={msg.id}
-                  className="bg-[#FAFAFB] border border-gray-200 rounded-xl p-4 max-w-[95%] space-y-3"
+                  className={`bg-[#FAFAFB] border border-gray-200 rounded-xl p-4 space-y-3 ${
+                    msg.roleOfPackDashboard || msg.simulationCard
+                      ? 'w-full'
+                      : 'max-w-[95%]'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11.5px] font-bold text-[#E11923]">
@@ -475,7 +471,23 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
                     </div>
                   )}
 
-                  {msg.followUps && msg.followUps.length > 0 && (
+                  {msg.roleOfPackDashboard && (
+                    <RoleOfPackDashboard data={msg.roleOfPackDashboard} />
+                  )}
+
+                  {msg.simulationCard && (
+                    <AgenticSimulationCard
+                      filters={filters}
+                      payload={msg.simulationCard}
+                      onOpenInSimulator={(skuId, targetPrice, presetId, brands) =>
+                        onOpenSimulator(skuId, targetPrice, presetId, brands)
+                      }
+                    />
+                  )}
+
+                  {!msg.simulationCard &&
+                    msg.followUps &&
+                    msg.followUps.length > 0 && (
                     <div className="pt-1 flex flex-wrap gap-2">
                       {msg.followUps.map((f, fIdx) =>
                         f.openSimulator ? (
@@ -485,7 +497,9 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
                             onClick={() =>
                               onOpenSimulator(
                                 f.openSimulator!.skuId,
-                                f.openSimulator!.targetPrice
+                                f.openSimulator!.targetPrice,
+                                f.openSimulator!.presetId,
+                                f.openSimulator!.selectedBrands
                               )
                             }
                             className="inline-flex items-center gap-1 bg-[#FDF2F2] hover:bg-[#FBE4E4] text-[#B91C1C] border border-[#F5C2C7] rounded-full px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer"

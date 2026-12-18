@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   Info,
@@ -8,13 +8,16 @@ import {
 import {
   fetchQuickScenarios,
   fetchSkus,
+  runPresetSimulation,
   runPriceSimulation,
   snapToTestedPrice,
 } from '../services/mockApi';
 import { getDefaultScenarioPrice } from '../services/simulationEngine';
 import {
+  ChangeType,
   GlobalFilters,
   QuickScenarioPreset,
+  ScenarioPresetId,
   SimulationResult,
   SkuRecord,
 } from '../types/rgm';
@@ -24,14 +27,19 @@ import {
 } from '../utils/formatters';
 import {
   BaseVsSimulatedChart,
-  GrossProfitWaterfallChart,
   VolumeSourcingBarChart,
 } from './SimulatorCharts';
+
+const ALL_BRANDS = ['Coca-Cola', 'Limca', 'Sprite', 'Thums Up', 'Fanta'];
 
 interface PriceSimulatorViewProps {
   filters: GlobalFilters;
   selectedSkuId: string;
   targetPrice: number;
+  selectedPresetId: ScenarioPresetId | null;
+  selectedBrands: string[];
+  onSelectPreset: (presetId: ScenarioPresetId | null) => void;
+  onSelectBrands: (brands: string[]) => void;
   onSelectSkuAndPrice: (skuId: string, price: number) => void;
 }
 
@@ -39,66 +47,116 @@ function getFixedPriceForSku(sku: SkuRecord): number {
   return getDefaultScenarioPrice(sku);
 }
 
+function inferPackSizeFromSku(sku?: SkuRecord): string {
+  if (!sku) return '740ml';
+  return sku.pack === 'PET 2.25L' ? '2.25L' : '740ml';
+}
+
 export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
   filters,
   selectedSkuId,
   targetPrice,
+  selectedPresetId,
+  selectedBrands,
+  onSelectPreset,
+  onSelectBrands,
   onSelectSkuAndPrice,
 }) => {
   const [scopedSkus, setScopedSkus] = useState<SkuRecord[]>([]);
-  const [quickScenarios, setQuickScenarios] = useState<QuickScenarioPreset[]>([]);
+  const [quickScenarios, setQuickScenarios] = useState<QuickScenarioPreset[]>(
+    []
+  );
 
-  // Staged left-panel inputs (only applied to the right-hand simulator screen when Run Simulation is clicked)
+  // Staged left-panel inputs
+  const [pendingPresetId, setPendingPresetId] =
+    useState<ScenarioPresetId | null>(selectedPresetId);
+  const [pendingBrands, setPendingBrands] = useState<string[]>(
+    selectedBrands.length > 0 ? [selectedBrands[0]] : ['Coca-Cola']
+  );
   const [pendingSkuId, setPendingSkuId] = useState<string>(selectedSkuId);
+  const [pendingBasePrice, setPendingBasePrice] = useState<number>(35);
   const [pendingPrice, setPendingPrice] = useState<number>(targetPrice);
+  const [pendingChangeType, setPendingChangeType] = useState<ChangeType>(
+    selectedPresetId === 'q3-740-to-600-all' ||
+      selectedPresetId === 'q4-740-to-600-tu-sprite'
+      ? 'packSize'
+      : 'price'
+  );
+  const [pendingBasePackSize, setPendingBasePackSize] =
+    useState<string>('740ml');
+  const [pendingSimPackSize, setPendingSimPackSize] = useState<string>('740ml');
 
   // Currently displayed simulation result on the right-hand screen
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [appliedFilters, setAppliedFilters] = useState<GlobalFilters>(filters);
   const [isSimulating, setIsSimulating] = useState(false);
 
-  const hasInitializedRef = useRef(false);
-
   const pendingSku: SkuRecord | undefined =
     scopedSkus.find((s) => s.id === pendingSkuId) ?? scopedSkus[0];
 
-  // Load category quick scenarios via API
+  // Sync left controls + auto-run simulation whenever incoming question/filters/brands change
   useEffect(() => {
     let cancelled = false;
-    fetchQuickScenarios(filters.category).then((presets) => {
-      if (!cancelled) setQuickScenarios(presets);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [filters.category]);
+    setIsSimulating(true);
 
-  // Load scoped SKUs via API whenever global filters change (stages SKU without auto-updating simResult)
-  useEffect(() => {
-    let cancelled = false;
-    fetchSkus(filters).then((skus) => {
+    Promise.all([
+      fetchSkus(filters),
+      fetchQuickScenarios(filters.category),
+    ]).then(([skus, presets]) => {
       if (cancelled || skus.length === 0) return;
       setScopedSkus(skus);
+      setQuickScenarios(presets);
 
-      const matched = skus.find((s) => s.id === pendingSkuId);
-      if (!matched) {
-        const first = skus[0];
-        const fixedP = getFixedPriceForSku(first);
-        setPendingSkuId(first.id);
-        setPendingPrice(fixedP);
-      }
+      if (selectedPresetId) {
+        const matchedPreset = presets.find(
+          (p) => p.presetId === selectedPresetId
+        );
+        const brandsForRun =
+          selectedBrands.length > 0
+            ? [selectedBrands[0]]
+            : matchedPreset?.defaultBrands ?? ['Coca-Cola'];
 
-      // Run initial simulation exactly once on mount so the screen starts populated
-      if (!hasInitializedRef.current) {
-        hasInitializedRef.current = true;
+        setPendingPresetId(selectedPresetId);
+        setPendingBrands(brandsForRun);
+        const packSuffix =
+          matchedPreset?.basePackSize === '2.25L' ? 'PET 2.25L' : 'PET 750.00ML';
+        const matchedBrandSku =
+          skus.find((s) => s.brand === brandsForRun[0] && s.pack === packSuffix) ??
+          skus.find((s) => s.id === (matchedPreset?.skuId ?? selectedSkuId)) ??
+          skus[0];
+        setPendingSkuId(matchedBrandSku.id);
+        setPendingBasePrice(matchedPreset?.basePrice ?? 35);
+        setPendingPrice(matchedPreset?.targetPrice ?? targetPrice);
+        setPendingChangeType(matchedPreset?.changeType ?? 'price');
+        setPendingBasePackSize(matchedPreset?.basePackSize ?? '740ml');
+        setPendingSimPackSize(matchedPreset?.simPackSize ?? '740ml');
+
+        runPresetSimulation(filters, selectedPresetId, brandsForRun).then(
+          (res) => {
+            if (!cancelled) {
+              setSimResult(res);
+              setAppliedFilters(filters);
+              setIsSimulating(false);
+            }
+          }
+        );
+      } else {
         const initSku = skus.find((s) => s.id === selectedSkuId) ?? skus[0];
         const initPrice =
           initSku.id === selectedSkuId
             ? snapToTestedPrice(initSku, targetPrice)
             : getFixedPriceForSku(initSku);
+        const packLbl = inferPackSizeFromSku(initSku);
+
+        setPendingPresetId(null);
+        setPendingBrands([initSku.brand]);
         setPendingSkuId(initSku.id);
+        setPendingBasePrice(initSku.shelfPrice);
         setPendingPrice(initPrice);
-        setIsSimulating(true);
+        setPendingChangeType('price');
+        setPendingBasePackSize(packLbl);
+        setPendingSimPackSize(packLbl);
+
         runPriceSimulation(filters, initSku.id, initPrice).then((res) => {
           if (!cancelled) {
             setSimResult(res);
@@ -108,10 +166,11 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
         });
       }
     });
+
     return () => {
       cancelled = true;
     };
-  }, [filters]);
+  }, [filters, selectedPresetId, selectedSkuId, targetPrice, selectedBrands]);
 
   if (!pendingSku || !simResult) {
     return (
@@ -123,53 +182,235 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     );
   }
 
-  const testedPrices = pendingSku.testedPrices;
-  const fixedPendingPrice = snapToTestedPrice(pendingSku, pendingPrice);
-  const sliderIndex = Math.max(0, testedPrices.indexOf(fixedPendingPrice));
+  const fixedPendingPrice = pendingPresetId
+    ? pendingPrice
+    : snapToTestedPrice(pendingSku, pendingPrice);
+
+  const sameBrandsAsResult =
+    simResult.selectedBrands &&
+    simResult.selectedBrands.length === pendingBrands.length &&
+    pendingBrands.every((b) => simResult.selectedBrands?.includes(b));
 
   const hasUnrunChanges =
-    simResult.sku.id !== pendingSku.id ||
-    simResult.newPrice !== fixedPendingPrice ||
+    (pendingPresetId !== null
+      ? simResult.scenarioId !== pendingPresetId || !sameBrandsAsResult
+      : simResult.scenarioId !== undefined ||
+        simResult.sku.id !== pendingSku.id ||
+        simResult.newPrice !== fixedPendingPrice) ||
     appliedFilters.state !== filters.state ||
     appliedFilters.category !== filters.category ||
     appliedFilters.packType !== filters.packType;
 
-  // Stage SKU selection only — simulation screen waits for "Run Simulation"
+  // Stage manual single-SKU selection
   const handleSkuChange = (newSkuId: string) => {
     const sku = scopedSkus.find((s) => s.id === newSkuId);
     if (!sku) return;
     const fixedP = getFixedPriceForSku(sku);
+    const packLbl = inferPackSizeFromSku(sku);
+    setPendingPresetId(null);
+    setPendingBrands([sku.brand]);
     setPendingSkuId(sku.id);
+    setPendingBasePrice(sku.shelfPrice);
     setPendingPrice(fixedP);
+    setPendingChangeType('price');
+    setPendingBasePackSize(packLbl);
+    setPendingSimPackSize(packLbl);
   };
 
-  // Stage quick scenario selection only — simulation screen waits for "Run Simulation"
-  const handleStageQuickScenario = (skuId: string, presetPrice: number) => {
-    const sku = scopedSkus.find((s) => s.id === skuId);
-    const snapped = sku ? snapToTestedPrice(sku, presetPrice) : presetPrice;
-    setPendingSkuId(skuId);
-    setPendingPrice(snapped);
+  // Stage a Quick Scenario preset (preserving single-brand selection where valid)
+  const handleStageQuickScenario = (qs: QuickScenarioPreset) => {
+    if (qs.presetId) {
+      const currentBrand = pendingBrands[0] ?? 'Coca-Cola';
+      const nextBrand =
+        qs.presetId === 'q4-740-to-600-tu-sprite' &&
+        currentBrand !== 'Thums Up' &&
+        currentBrand !== 'Sprite'
+          ? 'Thums Up'
+          : currentBrand;
+      const targetPack = qs.basePackSize === '2.25L' ? 'PET 2.25L' : 'PET 750.00ML';
+      const matchingSku = scopedSkus.find(
+        (s) => s.brand === nextBrand && s.pack === targetPack
+      );
+      setPendingPresetId(qs.presetId);
+      setPendingBrands([nextBrand]);
+      setPendingSkuId(matchingSku?.id ?? qs.skuId);
+      setPendingBasePrice(qs.basePrice ?? 35);
+      setPendingPrice(qs.targetPrice);
+      setPendingChangeType(qs.changeType ?? 'price');
+      setPendingBasePackSize(qs.basePackSize ?? '740ml');
+      setPendingSimPackSize(qs.simPackSize ?? '740ml');
+      return;
+    }
   };
 
-  // ONLY trigger simulation result update when user clicks Run Simulation
+  // Enabled Objective Toggle: switch between Change Price & Change Pack Size (values stay disabled/locked)
+  const handleToggleObjective = (nextObjective: ChangeType) => {
+    const activeBrand = pendingBrands[0] ?? 'Coca-Cola';
+    if (nextObjective === 'packSize') {
+      const nextPreset: ScenarioPresetId =
+        pendingPresetId === 'q4-740-to-600-tu-sprite' &&
+        (activeBrand === 'Thums Up' || activeBrand === 'Sprite')
+          ? 'q4-740-to-600-tu-sprite'
+          : 'q3-740-to-600-all';
+      const matchingSku = scopedSkus.find(
+        (s) => s.brand === activeBrand && s.pack === 'PET 750.00ML'
+      );
+      setPendingPresetId(nextPreset);
+      setPendingChangeType('packSize');
+      setPendingBasePrice(35);
+      setPendingPrice(35);
+      setPendingBasePackSize('740ml');
+      setPendingSimPackSize('600ml');
+      setPendingSkuId(matchingSku?.id ?? 'coca-cola-750');
+    } else {
+      const useLarge = pendingBasePackSize === '2.25L';
+      const nextPreset: ScenarioPresetId = useLarge
+        ? 'q5-225l-price-up'
+        : 'q2-740-price-up';
+      const matchingSku = scopedSkus.find(
+        (s) =>
+          s.brand === activeBrand &&
+          s.pack === (useLarge ? 'PET 2.25L' : 'PET 750.00ML')
+      );
+      setPendingPresetId(nextPreset);
+      setPendingChangeType('price');
+      setPendingBasePrice(useLarge ? 90 : 35);
+      setPendingPrice(useLarge ? 100 : 40);
+      setPendingBasePackSize(useLarge ? '2.25L' : '740ml');
+      setPendingSimPackSize(useLarge ? '2.25L' : '740ml');
+      setPendingSkuId(matchingSku?.id ?? (useLarge ? 'coca-cola-2l' : 'coca-cola-750'));
+    }
+  };
+
+  const handleSelectBrand = (brand: string) => {
+    setPendingBrands([brand]);
+    const targetPack =
+      pendingBasePackSize === '2.25L' ? 'PET 2.25L' : 'PET 750.00ML';
+    const matchingSku = scopedSkus.find(
+      (s) => s.brand === brand && s.pack === targetPack
+    );
+    if (matchingSku) {
+      setPendingSkuId(matchingSku.id);
+    }
+    if (!pendingPresetId) {
+      setPendingPresetId(
+        pendingChangeType === 'packSize'
+          ? 'q3-740-to-600-all'
+          : pendingBasePackSize === '2.25L'
+            ? 'q5-225l-price-up'
+            : 'q2-740-price-up'
+      );
+    }
+  };
+
+  // Execute simulation on Run Simulation click
   const handleRunSimulation = () => {
     setIsSimulating(true);
-    onSelectSkuAndPrice(pendingSku.id, fixedPendingPrice);
-    runPriceSimulation(filters, pendingSku.id, fixedPendingPrice).then((res) => {
-      setSimResult(res);
-      setAppliedFilters(filters);
-      setIsSimulating(false);
-    });
+    if (pendingPresetId) {
+      onSelectPreset(pendingPresetId);
+      onSelectBrands(pendingBrands);
+      onSelectSkuAndPrice(pendingSku.id, fixedPendingPrice);
+      runPresetSimulation(filters, pendingPresetId, pendingBrands).then(
+        (res) => {
+          setSimResult(res);
+          setAppliedFilters(filters);
+          setIsSimulating(false);
+        }
+      );
+    } else {
+      onSelectPreset(null);
+      onSelectBrands([pendingSku.brand]);
+      onSelectSkuAndPrice(pendingSku.id, fixedPendingPrice);
+      runPriceSimulation(filters, pendingSku.id, fixedPendingPrice).then(
+        (res) => {
+          setSimResult(res);
+          setAppliedFilters(filters);
+          setIsSimulating(false);
+        }
+      );
+    }
   };
 
   const fmtSignPct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
-
+  const fmtSignPts = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)} pts`;
   const toneClass = (val: number) =>
     val > 0 ? 'text-[#15803D]' : val < 0 ? 'text-[#DC2626]' : 'text-[#6B7280]';
 
-  const waterfallSteps = simResult.skuWaterfallInr;
-
   const isVolumeLoss = simResult.transactionDelta < 0;
+
+  // Section 1: Exact 8 High-Level KPI cards
+  const highLevelKpis = [
+    {
+      label: '1. Transactions',
+      primary: fmtSignPct(simResult.transactionImpactPct),
+      delta: `${formatCompactNumber(simResult.transactionDelta, true)} txns`,
+      base: formatCompactNumber(simResult.baseTransactions),
+      sim: formatCompactNumber(simResult.simTransactions),
+      toneVal: simResult.transactionImpactPct,
+    },
+    {
+      label: '2. Volume (UC)',
+      primary: fmtSignPct(simResult.volumeUcImpactPct),
+      delta: `${formatCompactNumber(simResult.volumeUcDelta, true)} UC`,
+      base: `${formatCompactNumber(simResult.baseVolumeUc)} UC`,
+      sim: `${formatCompactNumber(simResult.simVolumeUc)} UC`,
+      toneVal: simResult.volumeUcImpactPct,
+    },
+    {
+      label: '3. GSV',
+      primary: fmtSignPct(simResult.gsvImpactPct),
+      delta: formatCompactCurrency(simResult.gsvDeltaInr, true),
+      base: formatCompactCurrency(simResult.baseGsvInr),
+      sim: formatCompactCurrency(simResult.simGsvInr),
+      toneVal: simResult.gsvImpactPct,
+    },
+    {
+      label: '4. NSV',
+      primary: fmtSignPct(simResult.nsvImpactPct),
+      delta: formatCompactCurrency(simResult.nsvDeltaInr, true),
+      base: formatCompactCurrency(simResult.baseNsvInr),
+      sim: formatCompactCurrency(simResult.simNsvInr),
+      toneVal: simResult.nsvImpactPct,
+    },
+    {
+      label: '5. Bottler GP',
+      primary: fmtSignPct(simResult.bottlerGpImpactPct),
+      delta: formatCompactCurrency(simResult.bottlerGpDeltaInr, true),
+      base: formatCompactCurrency(simResult.baseBottlerGpInr),
+      sim: formatCompactCurrency(simResult.simBottlerGpInr),
+      toneVal: simResult.bottlerGpImpactPct,
+    },
+    {
+      label: '6. Bottler GM%',
+      primary: fmtSignPts(simResult.bottlerGmImpactPts),
+      delta: 'Bottler GP / NSV',
+      base: `${simResult.baseBottlerGmPct.toFixed(1)}%`,
+      sim: `${simResult.simBottlerGmPct.toFixed(1)}%`,
+      toneVal: simResult.bottlerGmImpactPts,
+    },
+    {
+      label: '7. System GP',
+      primary: fmtSignPct(simResult.systemGpImpactPct),
+      delta: formatCompactCurrency(simResult.systemGpDeltaInr, true),
+      base: formatCompactCurrency(simResult.baseSystemGpInr),
+      sim: formatCompactCurrency(simResult.simSystemGpInr),
+      toneVal: simResult.systemGpImpactPct,
+    },
+    {
+      label: '8. System GM%',
+      primary: fmtSignPts(simResult.systemGmImpactPts),
+      delta: 'System GP / NSV',
+      base: `${simResult.baseSystemGmPct.toFixed(1)}%`,
+      sim: `${simResult.simSystemGmPct.toFixed(1)}%`,
+      toneVal: simResult.systemGmImpactPts,
+    },
+  ];
+
+  const selectableBrands =
+    pendingPresetId === 'q4-740-to-600-tu-sprite'
+      ? ['Thums Up', 'Sprite']
+      : ALL_BRANDS;
+  const activeBrand = pendingBrands[0] ?? 'Coca-Cola';
 
   return (
     <div className="max-w-[1360px] mx-auto px-6 py-5">
@@ -179,118 +420,254 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
           {/* Objective Banner */}
           <div className="bg-[#FDF2F2] border border-[#F5D0D0] rounded-lg px-3 py-2 flex items-center gap-2 text-[11px] font-medium text-[#B91C1C]">
             <Info className="w-3.5 h-3.5 shrink-0" />
-            <span>Objective: Price &amp; Affordability Impact</span>
+            <span>Price &amp; Pack Simulation · {filters.state}</span>
           </div>
 
-          {/* SKU Selector */}
+          {/* Predefined Business Questions / Quick Scenarios */}
           <div>
-            <label
-              htmlFor="sku-select"
-              className="block text-[11px] font-medium text-gray-600 mb-1.5"
-            >
-              SKU
-            </label>
-            <div className="relative">
-              <select
-                id="sku-select"
-                value={pendingSku.id}
-                onChange={(e) => handleSkuChange(e.target.value)}
-                className="w-full appearance-none bg-white border border-gray-300 rounded-lg px-3 py-2 pr-8 text-[12px] font-medium text-gray-900 focus:outline-none focus:border-[#E11923] cursor-pointer"
+            <div className="text-[11px] font-semibold text-gray-700 mb-1.5">
+              Business scenario presets
+            </div>
+            <div className="space-y-1.5">
+              {quickScenarios.map((qs) => {
+                const isActive = qs.presetId
+                  ? pendingPresetId === qs.presetId
+                  : !pendingPresetId &&
+                    pendingSku.id === qs.skuId &&
+                    fixedPendingPrice === qs.targetPrice;
+                return (
+                  <button
+                    key={qs.presetId ?? qs.label}
+                    type="button"
+                    onClick={() => handleStageQuickScenario(qs)}
+                    className={`w-full text-left px-3 py-2 rounded-lg border text-[11px] leading-snug transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#FDF2F2] border-[#F2B8B8] text-[#B91C1C] font-semibold'
+                        : 'bg-[#FAFAFB] hover:bg-gray-100 border-gray-200 text-gray-700'
+                    }`}
+                  >
+                    {qs.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Single-Brand Selector + Individual SKU */}
+          <div className="pt-2 border-t border-gray-100 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-gray-700">Select Brand</span>
+              <span className="text-[10px] text-gray-400">Single brand</span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {selectableBrands.map((brand) => {
+                const active = activeBrand === brand;
+                return (
+                  <button
+                    key={brand}
+                    type="button"
+                    onClick={() => handleSelectBrand(brand)}
+                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-medium border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#E11923] text-white border-[#E11923] font-semibold'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                    }`}
+                  >
+                    {brand}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <label
+                htmlFor="sku-select"
+                className="block text-[10.5px] font-medium text-gray-500 mb-1"
               >
-                {scopedSkus.map((sku) => (
-                  <option key={sku.id} value={sku.id}>
-                    {sku.name} (₹{sku.shelfPrice})
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-gray-500 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                Or explore single SKU
+              </label>
+              <div className="relative">
+                <select
+                  id="sku-select"
+                  value={pendingSku.id}
+                  onChange={(e) => handleSkuChange(e.target.value)}
+                  className="w-full appearance-none bg-white border border-gray-300 rounded-lg px-3 py-1.5 pr-8 text-[11.5px] font-medium text-gray-900 focus:outline-none focus:border-[#E11923] cursor-pointer"
+                >
+                  {scopedSkus.map((sku) => (
+                    <option key={sku.id} value={sku.id}>
+                      {sku.name} (₹{sku.shelfPrice})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-gray-500 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+              </div>
             </div>
           </div>
 
-          {/* Shelf price display & locked fixed New price */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
+          {/* Enabled Mutually Exclusive Objective Toggle: Change Price vs Change Pack Size */}
+          <div className="pt-2 border-t border-gray-100 space-y-2">
+            <div className="text-[11px] font-semibold text-gray-700">
+              Scenario Objective
+            </div>
+            <div
+              className="grid grid-cols-1 gap-1.5"
+              role="radiogroup"
+              aria-label="Scenario objective"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={pendingChangeType === 'price'}
+                onClick={() => handleToggleObjective('price')}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-[11.5px] text-left transition-colors cursor-pointer ${
+                  pendingChangeType === 'price'
+                    ? 'bg-[#FDF2F2] border-[#E11923] text-[#B91C1C] font-semibold'
+                    : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <span
+                    className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${
+                      pendingChangeType === 'price'
+                        ? 'border-[#E11923]'
+                        : 'border-gray-400'
+                    }`}
+                  >
+                    {pendingChangeType === 'price' && (
+                      <span className="w-2 h-2 rounded-full bg-[#E11923]" />
+                    )}
+                  </span>
+                  <span>Change Price</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={pendingChangeType === 'packSize'}
+                onClick={() => handleToggleObjective('packSize')}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-[11.5px] text-left transition-colors cursor-pointer ${
+                  pendingChangeType === 'packSize'
+                    ? 'bg-[#FDF2F2] border-[#E11923] text-[#B91C1C] font-semibold'
+                    : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <span
+                    className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${
+                      pendingChangeType === 'packSize'
+                        ? 'border-[#E11923]'
+                        : 'border-gray-400'
+                    }`}
+                  >
+                    {pendingChangeType === 'packSize' && (
+                      <span className="w-2 h-2 rounded-full bg-[#E11923]" />
+                    )}
+                  </span>
+                  <span>Change Pack Size</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Disabled Price Value Inputs */}
+          <div className="pt-2 border-t border-gray-100 space-y-2">
+            <div className="flex items-center justify-between">
               <span className="text-[11px] font-medium text-gray-600">
-                Shelf price
+                Shelf Price (₹)
               </span>
-              <span className="inline-flex items-center gap-1 text-[10px] text-gray-500">
+              <span className="inline-flex items-center gap-1 text-[9.5px] text-gray-400">
                 <Lock className="w-2.5 h-2.5" />
-                Fixed new price
+                Value locked
               </span>
             </div>
-            <div className="bg-[#FAFAFB] border border-gray-200 rounded-lg px-4 py-2.5 flex items-center justify-between">
+
+            <div className="grid grid-cols-2 gap-2">
               <div>
-                <div className="text-[10px] text-gray-400">Current</div>
-                <div className="text-[18px] font-bold text-[#111827] tabular-nums">
-                  ₹{pendingSku.shelfPrice}
-                </div>
+                <label className="block text-[9.5px] text-gray-400 mb-0.5">
+                  Current Price
+                </label>
+                <input
+                  type="text"
+                  aria-label="Current shelf price"
+                  value={`₹${pendingBasePrice}`}
+                  disabled
+                  readOnly
+                  className="w-full bg-gray-100 border border-gray-200 rounded-md px-2.5 py-1.5 text-[11.5px] font-semibold text-gray-600 cursor-not-allowed tabular-nums"
+                />
               </div>
-              <span className="text-gray-400 text-sm">→</span>
-              <div className="text-right">
-                <div className="text-[10px] text-gray-400">New</div>
-                <div className="text-[18px] font-bold text-[#111827] tabular-nums">
-                  ₹{fixedPendingPrice}
-                </div>
+              <div>
+                <label className="block text-[9.5px] text-gray-400 mb-0.5">
+                  Simulated Price
+                </label>
+                <input
+                  type="text"
+                  aria-label="Simulated shelf price"
+                  value={`₹${fixedPendingPrice}`}
+                  disabled
+                  readOnly
+                  className={`w-full border rounded-md px-2.5 py-1.5 text-[11.5px] font-semibold cursor-not-allowed tabular-nums ${
+                    pendingBasePrice !== fixedPendingPrice
+                      ? 'bg-[#FDF2F2] border-[#F2B8B8] text-[#B91C1C]'
+                      : 'bg-gray-100 border-gray-200 text-gray-600'
+                  }`}
+                />
               </div>
             </div>
+          </div>
 
-            <div className="mt-3 px-0.5">
-              <input
-                type="range"
-                aria-label="New shelf price (fixed)"
-                min={0}
-                max={testedPrices.length - 1}
-                step={1}
-                value={sliderIndex}
-                disabled
-                readOnly
-                className="jarvis-slider"
-              />
-            </div>
-
-            <div className="mt-3 flex items-center gap-2">
-              <span className="text-[11px] text-gray-600">New price ₹</span>
-              <input
-                type="number"
-                aria-label="Fixed new price in rupees"
-                value={fixedPendingPrice}
-                disabled
-                readOnly
-                className="w-16 bg-gray-100 border border-gray-300 rounded-md px-2 py-1 text-[12px] font-semibold text-gray-700 tabular-nums cursor-not-allowed"
-              />
-              <span className="inline-flex items-center gap-1 text-[10px] text-gray-400">
+          {/* Disabled Pack Size Value Inputs */}
+          <div className="pt-2 border-t border-gray-100 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-gray-600">
+                Pack Size
+              </span>
+              <span className="inline-flex items-center gap-1 text-[9.5px] text-gray-400">
                 <Lock className="w-2.5 h-2.5" />
-                Locked
+                Value locked
               </span>
             </div>
 
-            <p className="text-[10.5px] text-gray-500 mt-2">
-              Tested range in the survey: {pendingSku.surveyRange}
-            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[9.5px] text-gray-400 mb-0.5">
+                  Current Pack
+                </label>
+                <input
+                  type="text"
+                  aria-label="Current pack size"
+                  value={pendingBasePackSize}
+                  disabled
+                  readOnly
+                  className="w-full bg-gray-100 border border-gray-200 rounded-md px-2.5 py-1.5 text-[11.5px] font-semibold text-gray-600 cursor-not-allowed tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[9.5px] text-gray-400 mb-0.5">
+                  Proposed Pack
+                </label>
+                <input
+                  type="text"
+                  aria-label="Proposed pack size"
+                  value={pendingSimPackSize}
+                  disabled
+                  readOnly
+                  className={`w-full border rounded-md px-2.5 py-1.5 text-[11.5px] font-semibold cursor-not-allowed tabular-nums ${
+                    pendingBasePackSize !== pendingSimPackSize
+                      ? 'bg-[#FDF2F2] border-[#F2B8B8] text-[#B91C1C]'
+                      : 'bg-gray-100 border-gray-200 text-gray-600'
+                  }`}
+                />
+              </div>
+            </div>
           </div>
 
-          {/* Basis & Assumptions */}
-          <div className="pt-2 border-t border-gray-100 space-y-2.5 text-[10.5px] leading-snug text-gray-500">
-            <div>
-              <div className="font-medium text-gray-600 mb-0.5">Basis</div>
-              <p>
-                Per average month. <strong className="text-gray-700">Base Scenario</strong> = model prediction at today&apos;s price;{' '}
-                <strong className="text-gray-700">Simulated Scenario</strong> = same model at the new price, with everything else unchanged.
-              </p>
-            </div>
-            <div>
-              <div className="font-medium text-gray-600 mb-0.5">Assumptions</div>
-              <p>
-                Competitor prices and distribution unchanged · State and pack filters from the top bar
-              </p>
-            </div>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="space-y-2 pt-1">
+          {/* Run Simulation Button */}
+          <div className="space-y-2 pt-2 border-t border-gray-100">
             {hasUnrunChanges && (
               <div className="bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 text-[10.5px] text-amber-800 leading-snug">
-                Staged: <strong>{pendingSku.name}</strong> (₹{pendingSku.shelfPrice} → ₹{fixedPendingPrice}) · {filters.state}. Click <strong>Run Simulation</strong> to update results.
+                Staged selection ready. Click <strong>Run Simulation</strong> to refresh output.
               </div>
             )}
 
@@ -303,354 +680,143 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
               <span>Run Simulation</span>
             </button>
           </div>
-
-          {/* Quick Scenarios */}
-          <div className="pt-2 border-t border-gray-100">
-            <div className="text-[11px] font-medium text-gray-600 mb-2">
-              Quick scenarios
-            </div>
-            <div className="space-y-1.5">
-              {quickScenarios.map((qs) => {
-                const isActive =
-                  pendingSku.id === qs.skuId &&
-                  fixedPendingPrice === qs.targetPrice;
-                return (
-                  <button
-                    key={qs.label}
-                    type="button"
-                    onClick={() =>
-                      handleStageQuickScenario(qs.skuId, qs.targetPrice)
-                    }
-                    className={`w-full text-left px-3 py-2 rounded-lg border text-[11.5px] transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#FDF2F2] border-[#F2B8B8] text-[#B91C1C] font-semibold'
-                        : 'bg-[#FAFAFB] hover:bg-gray-100 border-gray-200 text-gray-700'
-                    }`}
-                  >
-                    {qs.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </aside>
 
-        {/* Right Main Simulation Canvas */}
+        {/* Right Standardized 5-Section Output Canvas */}
         <section
           className={`flex-1 min-w-0 w-full space-y-4 transition-opacity duration-150 ${
             isSimulating ? 'opacity-70' : 'opacity-100'
           }`}
         >
-          {/* Scenario Header Line */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-[16px] font-bold text-[#111827] tracking-tight tabular-nums">
-              {simResult.sku.name}: ₹{simResult.currentPrice} → ₹
-              {simResult.newPrice} (
-              {simResult.priceChangePct > 0 ? '+' : ''}
-              {simResult.priceChangePct}% price)
-            </h2>
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-700 border border-gray-200">
-              Confidence: {simResult.confidence}
-            </span>
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-600 border border-gray-200">
-              {simResult.sku.state} · per average month · Values in B / M / K
-            </span>
-          </div>
-
-          {/* KPI Row 1: Transaction, Volume UC, Volume PC, GSV, NSV */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            {/* 1. Transaction */}
-            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
-              <div className="text-[11px] text-gray-500 font-medium">
-                Transaction
-              </div>
-              <div
-                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.transactionImpactPct)}`}
-              >
-                {fmtSignPct(simResult.transactionImpactPct)}
-              </div>
-              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {formatCompactNumber(simResult.transactionDelta, true)} txns
-              </div>
-              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
-                <div className="text-gray-400">
-                  Base{' '}
-                  <span className="text-gray-600 font-medium">
-                    {formatCompactNumber(simResult.baseTransactions)}
-                  </span>
+          {/* Compact Scenario Header */}
+          <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 shadow-2xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[15.5px] font-bold text-[#111827] tracking-tight tabular-nums">
+                  {simResult.scenarioTitle}
+                </h2>
+                <div className="text-[11px] text-gray-500 mt-0.5">
+                  {simResult.sku.state} · {simResult.brandScopeLabel} ·{' '}
+                  {simResult.changeType === 'packSize'
+                    ? `Pack Downsize (${simResult.basePackSizeLabel} → ${simResult.simPackSizeLabel} at ₹${simResult.newPrice})`
+                    : `Price Change (₹${simResult.currentPrice} → ₹${simResult.newPrice}, ${simResult.priceChangePct > 0 ? '+' : ''}${simResult.priceChangePct}%)`}
                 </div>
-                <div className="text-gray-700">
-                  Simulated{' '}
-                  <span className="font-semibold">
-                    {formatCompactNumber(simResult.simTransactions)}
-                  </span>
-                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#FDF2F2] text-[#B91C1C] border border-[#F5D0D0] font-semibold">
+                  {simResult.changeType === 'packSize'
+                    ? 'Pack Size Simulation'
+                    : 'Price Simulation'}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-200 font-medium">
+                  Per avg month · B / M / K
+                </span>
               </div>
             </div>
 
-            {/* 2. Volume UC */}
-            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
-              <div className="text-[11px] text-gray-500 font-medium">
-                Volume UC
-              </div>
-              <div
-                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.volumeUcImpactPct)}`}
-              >
-                {fmtSignPct(simResult.volumeUcImpactPct)}
-              </div>
-              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {formatCompactNumber(simResult.volumeUcDelta, true)} UC
-              </div>
-              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
-                <div className="text-gray-400">
-                  Base{' '}
-                  <span className="text-gray-600 font-medium">
-                    {formatCompactNumber(simResult.baseVolumeUc)} UC
-                  </span>
-                </div>
-                <div className="text-gray-700">
-                  Simulated{' '}
-                  <span className="font-semibold">
-                    {formatCompactNumber(simResult.simVolumeUc)} UC
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* 3. Volume PC */}
-            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
-              <div className="text-[11px] text-gray-500 font-medium">
-                Volume PC
-              </div>
-              <div
-                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.volumePcImpactPct)}`}
-              >
-                {fmtSignPct(simResult.volumePcImpactPct)}
-              </div>
-              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {formatCompactNumber(simResult.volumePcDelta, true)} PC
-              </div>
-              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
-                <div className="text-gray-400">
-                  Base{' '}
-                  <span className="text-gray-600 font-medium">
-                    {formatCompactNumber(simResult.baseVolumePc)} PC
-                  </span>
-                </div>
-                <div className="text-gray-700">
-                  Simulated{' '}
-                  <span className="font-semibold">
-                    {formatCompactNumber(simResult.simVolumePc)} PC
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* 4. GSV */}
-            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
-              <div className="text-[11px] text-gray-500 font-medium">GSV</div>
-              <div
-                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.gsvImpactPct)}`}
-              >
-                {fmtSignPct(simResult.gsvImpactPct)}
-              </div>
-              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {formatCompactCurrency(simResult.gsvDeltaInr, true)}
-              </div>
-              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
-                <div className="text-gray-400">
-                  Base{' '}
-                  <span className="text-gray-600 font-medium">
-                    {formatCompactCurrency(simResult.baseGsvInr)}
-                  </span>
-                </div>
-                <div className="text-gray-700">
-                  Simulated{' '}
-                  <span className="font-semibold">
-                    {formatCompactCurrency(simResult.simGsvInr)}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* 5. NSV */}
-            <div className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs">
-              <div className="text-[11px] text-gray-500 font-medium">NSV</div>
-              <div
-                className={`text-[21px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.nsvImpactPct)}`}
-              >
-                {fmtSignPct(simResult.nsvImpactPct)}
-              </div>
-              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {formatCompactCurrency(simResult.nsvDeltaInr, true)}
-              </div>
-              <div className="mt-2.5 pt-2 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
-                <div className="text-gray-400">
-                  Base{' '}
-                  <span className="text-gray-600 font-medium">
-                    {formatCompactCurrency(simResult.baseNsvInr)}
-                  </span>
-                </div>
-                <div className="text-gray-700">
-                  Simulated{' '}
-                  <span className="font-semibold">
-                    {formatCompactCurrency(simResult.simNsvInr)}
-                  </span>
-                </div>
-              </div>
+            <div className="pt-2 border-t border-gray-100 text-[11.5px] text-gray-700 leading-relaxed">
+              <span className="font-bold text-[#111827]">
+                {simResult.brandScopeLabel} Summary:
+              </span>{' '}
+              {simResult.changeType === 'packSize'
+                ? `Downsizing ${simResult.brandScopeLabel} from ${simResult.basePackSizeLabel} to ${simResult.simPackSizeLabel} at ₹${simResult.newPrice}`
+                : `Moving ${simResult.brandScopeLabel} ${simResult.basePackSizeLabel} from ₹${simResult.currentPrice} to ₹${simResult.newPrice}`}{' '}
+              in {simResult.sku.state} shifts Transactions{' '}
+              <span className={`font-semibold tabular-nums ${toneClass(simResult.transactionImpactPct)}`}>
+                {fmtSignPct(simResult.transactionImpactPct)} ({formatCompactNumber(simResult.transactionDelta, true)})
+              </span>
+              , Volume (UC){' '}
+              <span className={`font-semibold tabular-nums ${toneClass(simResult.volumeUcImpactPct)}`}>
+                {fmtSignPct(simResult.volumeUcImpactPct)} ({formatCompactNumber(simResult.volumeUcDelta, true)} UC)
+              </span>
+              , NSV{' '}
+              <span className={`font-semibold tabular-nums ${toneClass(simResult.nsvImpactPct)}`}>
+                {fmtSignPct(simResult.nsvImpactPct)} ({formatCompactCurrency(simResult.nsvDeltaInr, true)})
+              </span>
+              , Bottler GP{' '}
+              <span className={`font-semibold tabular-nums ${toneClass(simResult.bottlerGpImpactPct)}`}>
+                {fmtSignPct(simResult.bottlerGpImpactPct)} ({formatCompactCurrency(simResult.bottlerGpDeltaInr, true)})
+              </span>
+              , and System GP{' '}
+              <span className={`font-semibold tabular-nums ${toneClass(simResult.systemGpImpactPct)}`}>
+                {fmtSignPct(simResult.systemGpImpactPct)} ({formatCompactCurrency(simResult.systemGpDeltaInr, true)})
+              </span>
+              .
             </div>
           </div>
 
-          {/* KPI Row 2: Bottler GP, Bottler GM%, System GP, System GM% */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            {/* 6. Bottler GP */}
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-              <div className="text-[11px] text-gray-500 font-medium">
-                Bottler GP
-              </div>
-              <div
-                className={`text-[22px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.bottlerGpImpactPct)}`}
-              >
-                {fmtSignPct(simResult.bottlerGpImpactPct)}
-              </div>
-              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {formatCompactCurrency(simResult.bottlerGpDeltaInr, true)}
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
-                <div className="text-gray-400">
-                  Base{' '}
-                  <span className="text-gray-600 font-medium">
-                    {formatCompactCurrency(simResult.baseBottlerGpInr)}
-                  </span>
-                </div>
-                <div className="text-gray-700">
-                  Simulated{' '}
-                  <span className="font-semibold">
-                    {formatCompactCurrency(simResult.simBottlerGpInr)}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* 7. Bottler GM% */}
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-              <div className="text-[11px] text-gray-500 font-medium">
-                Bottler GM%
-              </div>
-              <div
-                className={`text-[22px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.bottlerGmImpactPts)}`}
-              >
-                {simResult.bottlerGmImpactPts > 0 ? '+' : ''}
-                {simResult.bottlerGmImpactPts.toFixed(1)} pts
-              </div>
-              <div className="text-[11px] text-gray-500 mt-0.5">
-                Bottler GP as % of NSV
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
-                <div className="text-gray-400">
-                  Base{' '}
-                  <span className="text-gray-600 font-medium">
-                    {simResult.baseBottlerGmPct.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="text-gray-700">
-                  Simulated{' '}
-                  <span className="font-semibold">
-                    {simResult.simBottlerGmPct.toFixed(1)}%
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* 8. System GP */}
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-              <div className="text-[11px] text-gray-500 font-medium">
-                System GP
-              </div>
-              <div
-                className={`text-[22px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.systemGpImpactPct)}`}
-              >
-                {fmtSignPct(simResult.systemGpImpactPct)}
-              </div>
-              <div className="text-[11px] text-gray-500 tabular-nums mt-0.5">
-                {formatCompactCurrency(simResult.systemGpDeltaInr, true)}
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
-                <div className="text-gray-400">
-                  Base{' '}
-                  <span className="text-gray-600 font-medium">
-                    {formatCompactCurrency(simResult.baseSystemGpInr)}
-                  </span>
-                </div>
-                <div className="text-gray-700">
-                  Simulated{' '}
-                  <span className="font-semibold">
-                    {formatCompactCurrency(simResult.simSystemGpInr)}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* 9. System GM% */}
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-              <div className="text-[11px] text-gray-500 font-medium">
-                System GM%
-              </div>
-              <div
-                className={`text-[22px] font-bold tabular-nums leading-tight mt-1 ${toneClass(simResult.systemGmImpactPts)}`}
-              >
-                {simResult.systemGmImpactPts > 0 ? '+' : ''}
-                {simResult.systemGmImpactPts.toFixed(1)} pts
-              </div>
-              <div className="text-[11px] text-gray-500 mt-0.5">
-                System GP as % of NSV
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-gray-100 text-[10.5px] space-y-0.5 tabular-nums">
-                <div className="text-gray-400">
-                  Base{' '}
-                  <span className="text-gray-600 font-medium">
-                    {simResult.baseSystemGmPct.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="text-gray-700">
-                  Simulated{' '}
-                  <span className="font-semibold">
-                    {simResult.simSystemGmPct.toFixed(1)}%
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Row 2: Base vs Simulated & Waterfall */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-              <h3 className="text-[13.5px] font-bold text-[#111827]">
-                Base Scenario vs Simulated Scenario
+          {/* SECTION 1: HIGH-LEVEL KPI SUMMARY (Exact 8 KPIs) */}
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
+                1. High-Level KPI Summary
               </h3>
-              <p className="text-[11px] text-gray-500 mt-0.5 mb-3">
-                {simResult.sku.name} · per average month · model at ₹
-                {simResult.currentPrice} vs model at ₹{simResult.newPrice}
-              </p>
-              <BaseVsSimulatedChart sim={simResult} />
+              <span className="text-[10.5px] text-gray-400">
+                Simulated vs Base Scenario
+              </span>
             </div>
 
-            <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs">
-              <h3 className="text-[13.5px] font-bold text-[#111827]">
-                Gross profit waterfall
-              </h3>
-              <p className="text-[11px] text-gray-500 mt-0.5 mb-2">
-                {simResult.sku.name} · how the price change moves Bottler GP
-              </p>
-              <GrossProfitWaterfallChart steps={waterfallSteps} />
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {highLevelKpis.map((kpi) => (
+                <div
+                  key={kpi.label}
+                  className="bg-[#FAFAFB] border border-gray-200 rounded-lg p-3 flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="text-[10.5px] font-semibold text-gray-600">
+                      {kpi.label}
+                    </div>
+                    <div
+                      className={`text-[18px] font-bold tabular-nums leading-tight mt-0.5 ${toneClass(
+                        kpi.toneVal
+                      )}`}
+                    >
+                      {kpi.primary}
+                    </div>
+                    <div className="text-[10.5px] text-gray-600 tabular-nums mt-0.5">
+                      {kpi.delta}
+                    </div>
+                  </div>
+                  <div className="mt-2 pt-1.5 border-t border-gray-200/80 text-[10px] space-y-0.5 tabular-nums">
+                    <div className="flex justify-between text-gray-500">
+                      <span>Base</span>
+                      <span className="font-medium text-gray-700">
+                        {kpi.base}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-gray-700">
+                      <span>Simulated</span>
+                      <span className="font-semibold text-[#111827]">
+                        {kpi.sim}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* Row 3: Where does the extra volume come from? (100% Bar Chart + 3 Section Descending SKU Tables) */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-4">
+          {/* SECTION 2: BASE VS SIMULATED SCENARIO (Bar Chart ONLY — All 8 KPIs & Changes) */}
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
             <div>
-              <h3 className="text-[13.5px] font-bold text-[#111827]">
-                {simResult.volumeSourceTitle}
+              <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
+                2. Base vs Simulated Scenario
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                All 8 KPIs comparing Base ({simResult.basePackSizeLabel} @ ₹
+                {simResult.currentPrice}) vs Simulated ({simResult.simPackSizeLabel} @ ₹
+                {simResult.newPrice}) with % / pts and absolute changes
+              </p>
+            </div>
+
+            <BaseVsSimulatedChart sim={simResult} />
+          </div>
+
+          {/* SECTION 3: WHERE DOES THE EXTRA VOLUME COME FROM? (No Waterfall Chart) */}
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3.5">
+            <div>
+              <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
+                3. {simResult.volumeSourceTitle}
               </h3>
               <p className="text-[11px] text-gray-500 mt-0.5">
                 {simResult.volumeSourceSubtitle}
@@ -662,8 +828,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
               isLoss={isVolumeLoss}
             />
 
-            {/* 3 Breakdown Sections with Descending SKU Tables */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 pt-2 border-t border-gray-100">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2 border-t border-gray-100">
               {simResult.volumeSourcingSections.map((sec) => {
                 const headerAccent =
                   sec.tone === 'own'
@@ -683,15 +848,15 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                     key={sec.key}
                     className="bg-[#FAFAFB] border border-gray-200 rounded-lg overflow-hidden flex flex-col"
                   >
-                    <div className="px-3 py-2.5 bg-white border-b border-gray-200 flex items-start justify-between gap-2">
-                      <div className={`text-[11.5px] font-bold ${headerAccent}`}>
+                    <div className="px-3 py-2 bg-white border-b border-gray-200 flex items-start justify-between gap-2">
+                      <div className={`text-[11px] font-bold ${headerAccent}`}>
                         {sec.title}
                       </div>
                       <div className="text-right shrink-0 tabular-nums">
-                        <div className="text-[12px] font-bold text-[#111827]">
+                        <div className="text-[11.5px] font-bold text-[#111827]">
                           {sec.pct}%
                         </div>
-                        <div className="text-[10px] text-gray-500">
+                        <div className="text-[9.5px] text-gray-500">
                           {signPrefix}
                           {formatCompactNumber(sec.transactions)} txns
                         </div>
@@ -701,7 +866,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                     <div className="overflow-x-auto flex-1">
                       <table className="w-full text-left border-collapse">
                         <thead>
-                          <tr className="border-b border-gray-200 bg-gray-50/80 text-[10px] font-medium text-gray-500">
+                          <tr className="border-b border-gray-200 bg-gray-50/80 text-[9.5px] font-medium text-gray-500">
                             <th className="py-1.5 px-2.5">SKU / Segment</th>
                             <th className="py-1.5 px-2 text-right">Share</th>
                             <th className="py-1.5 px-2 text-right">Txns</th>
@@ -712,24 +877,24 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                           {sec.skus.map((item) => (
                             <tr
                               key={item.skuName}
-                              className="border-b last:border-b-0 border-gray-100 text-[11px]"
+                              className="border-b last:border-b-0 border-gray-100 text-[10.5px]"
                             >
-                              <td className="py-2 px-2.5">
+                              <td className="py-1.5 px-2.5">
                                 <div className="font-medium text-gray-800 leading-tight">
                                   {item.skuName}
                                 </div>
-                                <div className="text-[9.5px] text-gray-400">
+                                <div className="text-[9px] text-gray-400">
                                   {item.packOrSegment}
                                 </div>
                               </td>
-                              <td className="py-2 px-2 text-right font-semibold text-gray-800 tabular-nums">
+                              <td className="py-1.5 px-2 text-right font-semibold text-gray-800 tabular-nums">
                                 {item.pct}%
                               </td>
-                              <td className="py-2 px-2 text-right text-gray-700 tabular-nums whitespace-nowrap">
+                              <td className="py-1.5 px-2 text-right text-gray-700 tabular-nums whitespace-nowrap">
                                 {signPrefix}
                                 {formatCompactNumber(item.transactions)}
                               </td>
-                              <td className="py-2 px-2.5 text-right text-gray-700 tabular-nums whitespace-nowrap">
+                              <td className="py-1.5 px-2.5 text-right text-gray-700 tabular-nums whitespace-nowrap">
                                 {signPrefix}
                                 {formatCompactNumber(item.volumeUc)}
                               </td>
@@ -738,6 +903,136 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                         </tbody>
                       </table>
                     </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* SECTION 4: VALUE CHAIN SUMMARY */}
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
+                  4. Value Chain Summary
+                </h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Per-case economics and total CCI Operating Unit + Bottler + System GP comparison
+                </p>
+              </div>
+              <span className="text-[10.5px] text-gray-500 font-medium">
+                Base vs Simulated Value Chain (INR)
+              </span>
+            </div>
+
+            <div className="overflow-x-auto border border-gray-200 rounded-lg">
+              <table className="w-full text-left border-collapse text-[11px] tabular-nums">
+                <thead>
+                  <tr className="bg-[#111827] text-white">
+                    <th className="py-2 px-3 font-semibold">Value Chain</th>
+                    <th className="py-2 px-2.5 font-semibold">Entity</th>
+                    <th className="py-2 px-2.5 text-right font-semibold bg-[#B91C1C]">
+                      Base ({simResult.basePackSizeLabel} @ ₹{simResult.currentPrice})
+                    </th>
+                    <th className="py-2 px-2.5 text-right font-semibold bg-[#DC2626]">
+                      Simulated ({simResult.simPackSizeLabel} @ ₹{simResult.newPrice})
+                    </th>
+                    <th className="py-2 px-2.5 text-right font-semibold">
+                      Abs Change
+                    </th>
+                    <th className="py-2 px-3 text-right font-semibold">
+                      % Change
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {simResult.valueChainRows.map((row) => {
+                    const isBlue = row.rowTone === 'blue';
+                    const isCream = row.rowTone === 'cream';
+                    const isSubtotal = row.rowTone === 'subtotal';
+
+                    const rowBg = isBlue
+                      ? 'bg-[#0284C7] text-white font-bold'
+                      : isCream
+                        ? 'bg-[#FEF9C3]/75 text-[#111827] font-semibold'
+                        : isSubtotal
+                          ? 'bg-gray-50 text-[#111827] font-bold border-t-2 border-gray-300'
+                          : 'bg-white text-gray-800';
+
+                    const changeColor = isBlue
+                      ? 'text-white'
+                      : row.changeTone === 'positive'
+                        ? 'text-[#15803D]'
+                        : row.changeTone === 'negative'
+                          ? 'text-[#DC2626]'
+                          : 'text-gray-600';
+
+                    return (
+                      <tr
+                        key={row.label}
+                        className={`border-b last:border-b-0 border-gray-200/80 ${rowBg}`}
+                      >
+                        <td className="py-1.5 px-3 whitespace-nowrap">
+                          {row.label}
+                        </td>
+                        <td
+                          className={`py-1.5 px-2.5 text-[10px] whitespace-nowrap ${
+                            isBlue ? 'text-sky-100' : 'text-gray-500'
+                          }`}
+                        >
+                          {row.entity}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right">
+                          {row.baseValue}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right">
+                          {row.simValue}
+                        </td>
+                        <td
+                          className={`py-1.5 px-2.5 text-right font-semibold ${changeColor}`}
+                        >
+                          {row.absChange}
+                        </td>
+                        <td
+                          className={`py-1.5 px-3 text-right font-semibold ${changeColor}`}
+                        >
+                          {row.pctChange}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* SECTION 5: SIMULATION INSIGHTS & RECOMMENDED ACTIONS */}
+          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
+            <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
+              5. Simulation Insights &amp; Recommended Actions
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {simResult.insights.map((ins) => {
+                const badgeClass =
+                  ins.tone === 'positive'
+                    ? 'text-[#15803D] bg-[#ECFDF3] border-[#BBF7D0]'
+                    : ins.tone === 'negative'
+                      ? 'text-[#B91C1C] bg-[#FEE2E2] border-[#FECACA]'
+                      : 'text-[#111827] bg-gray-100 border-gray-200';
+                return (
+                  <div
+                    key={ins.category}
+                    className="bg-[#FAFAFB] border border-gray-200 rounded-lg p-3 space-y-1.5"
+                  >
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded border text-[9.5px] font-bold tracking-wide ${badgeClass}`}
+                    >
+                      {ins.category}
+                    </span>
+                    <p className="text-[11.5px] text-gray-800 leading-snug">
+                      {ins.summary}
+                    </p>
                   </div>
                 );
               })}

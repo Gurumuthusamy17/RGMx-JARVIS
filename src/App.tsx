@@ -17,9 +17,12 @@ import {
   AppBootstrapConfig,
   ChatMessage,
   GlobalFilters,
+  ScenarioPresetId,
   SkuRecord,
   TabId,
 } from './types/rgm';
+
+const DEFAULT_BRAND = ['Coca-Cola'];
 
 export default function App() {
   const [appConfig, setAppConfig] = useState<AppBootstrapConfig>(
@@ -31,12 +34,17 @@ export default function App() {
     packType: 'All',
   });
   const [activeTab, setActiveTab] = useState<TabId>('assistant');
-  const [simSkuId, setSimSkuId] = useState<string>('thums-up-750');
-  const [simTargetPrice, setSimTargetPrice] = useState<number>(35);
+  const [simSkuId, setSimSkuId] = useState<string>('coca-cola-750');
+  const [simTargetPrice, setSimTargetPrice] = useState<number>(40);
+  const [simPresetId, setSimPresetId] = useState<ScenarioPresetId | null>(
+    'q2-740-price-up'
+  );
+  const [simSelectedBrands, setSimSelectedBrands] =
+    useState<string[]>(DEFAULT_BRAND);
 
   // Lifted assistant state so conversations persist seamlessly across tab switches
   const [assistantObjectiveId, setAssistantObjectiveId] =
-    useState<string>('price affordability');
+    useState<string>('price-change');
   const [assistantMessages, setAssistantMessages] = useState<ChatMessage[]>([]);
 
   useEffect(() => {
@@ -59,10 +67,23 @@ export default function App() {
     }
   };
 
-  const handleOpenSimulator = (skuId: string, targetPrice: number) => {
+  const handleOpenSimulator = (
+    skuId: string,
+    targetPrice: number,
+    presetId?: ScenarioPresetId,
+    selectedBrands?: string[]
+  ) => {
     const currentScoped = filterSkus(filters);
     if (!currentScoped.some((s) => s.id === skuId)) {
       setFilters((prev) => ({ ...prev, packType: 'All' }));
+    }
+    setSimPresetId(presetId ?? null);
+    if (selectedBrands && selectedBrands.length > 0) {
+      setSimSelectedBrands([selectedBrands[0]]);
+    } else if (presetId === 'q4-740-to-600-tu-sprite') {
+      setSimSelectedBrands(['Thums Up']);
+    } else {
+      setSimSelectedBrands(DEFAULT_BRAND);
     }
     setSimSkuId(skuId);
     setSimTargetPrice(targetPrice);
@@ -107,6 +128,10 @@ export default function App() {
             filters={filters}
             selectedSkuId={simSkuId}
             targetPrice={simTargetPrice}
+            selectedPresetId={simPresetId}
+            selectedBrands={simSelectedBrands}
+            onSelectPreset={setSimPresetId}
+            onSelectBrands={setSimSelectedBrands}
             onSelectSkuAndPrice={(skuId, price) => {
               setSimSkuId(skuId);
               setSimTargetPrice(price);
