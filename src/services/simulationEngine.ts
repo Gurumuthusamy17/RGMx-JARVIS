@@ -6,6 +6,7 @@ import {
   BusinessSummaryData,
   BusinessSummaryItem,
   ChangeType,
+  ExecutiveSummaryData,
   PriceCurvePoint,
   RawSkuSeed,
   ScenarioPresetId,
@@ -1119,6 +1120,155 @@ function buildBusinessSummary(params: {
   };
 }
 
+function buildExecutiveSummary(params: {
+  brandScopeLabel: string;
+  brandGroup?: BrandGroup;
+  changeType: ChangeType;
+  basePackSizeLabel: string;
+  simPackSizeLabel: string;
+  currentPrice: number;
+  newPrice: number;
+  transactionImpactPct: number;
+  volumeUcImpactPct: number;
+  nsvImpactPct: number;
+  bottlerGpImpactPct: number;
+  bottlerGmImpactPts: number;
+  systemGpImpactPct: number;
+  volumeSourcingSections: VolumeSourcingSection[];
+}): ExecutiveSummaryData {
+  const {
+    brandScopeLabel,
+    brandGroup,
+    changeType,
+    basePackSizeLabel,
+    simPackSizeLabel,
+    currentPrice,
+    newPrice,
+    transactionImpactPct,
+    volumeUcImpactPct,
+    nsvImpactPct,
+    bottlerGpImpactPct,
+    bottlerGmImpactPts,
+    systemGpImpactPct,
+    volumeSourcingSections,
+  } = params;
+
+  const fmtPct = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
+  const fmtPts = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)} pts`;
+
+  const internalPct =
+    volumeSourcingSections.find((s) => s.key === 'internal')?.pct ?? 0;
+  const compPct =
+    volumeSourcingSections.find((s) => s.key === 'competition')?.pct ?? 0;
+
+  const bottlerPos = bottlerGpImpactPct > 0;
+  const systemPos = systemGpImpactPct > 0;
+  const nsvPos = nsvImpactPct > 0;
+
+  if (changeType === 'packSize') {
+    const objectiveLabel = `Pack Size Change · ${brandScopeLabel} (${basePackSizeLabel} → ${simPackSizeLabel})`;
+
+    if (bottlerPos && systemPos) {
+      const heavyCannib = internalPct >= 25;
+      return {
+        objectiveLabel,
+        headline: heavyCannib
+          ? `Downsizing lifts total profitability, but internal portfolio switching requires targeted rollout.`
+          : `Downsizing to ${simPackSizeLabel} at ₹${newPrice} profitably preserves the price point across the value chain.`,
+        decisionLabel: heavyCannib ? 'Targeted Rollout' : 'Proceed',
+        decisionTone: heavyCannib ? 'neutral' : 'positive',
+        keyFinding: `Lower per-unit content expands Bottler GM% (${fmtPts(bottlerGmImpactPts)}) and grows both Bottler and System GP despite softer liquid volume (${fmtPct(volumeUcImpactPct)}).`,
+        businessImplication: heavyCannib
+          ? `Unit economics strengthen, yet ${internalPct}% internal sourcing could erode larger-pack sales if rolled out indiscriminately.`
+          : `Holding the ₹${newPrice} shelf price protects transaction affordability while improving overall margin structure.`,
+        recommendedAction: heavyCannib
+          ? `Pilot ${simPackSizeLabel} selectively on high-velocity outlets and track cross-pack mix before broader expansion.`
+          : `Advance ${simPackSizeLabel} @ ₹${newPrice} rollout for ${brandScopeLabel} while reinforcing distribution against rival value packs.`,
+      };
+    }
+
+    if (bottlerPos && !systemPos) {
+      return {
+        objectiveLabel,
+        headline: `Bottler profitability improves, but System GP turns negative on lower case throughput.`,
+        decisionLabel: 'Selective Test',
+        decisionTone: 'neutral',
+        keyFinding: `Downsizing to ${simPackSizeLabel} raises Bottler GP (${fmtPct(bottlerGpImpactPct)}), whereas System GP contracts (${fmtPct(systemGpImpactPct)}) on reduced transaction volume.`,
+        businessImplication: `Value shifts toward the bottler without growing total system profit, creating misalignment with concentrate volume goals.`,
+        recommendedAction: `Restrict testing to margin-pressured territories and defend price-sensitive accounts facing ${compPct}% competitive outflow.`,
+      };
+    }
+
+    return {
+      objectiveLabel,
+      headline: `Blanket downsizing destroys profit because lower case volume outweighs per-pack savings.`,
+      decisionLabel: 'Reassess',
+      decisionTone: 'negative',
+      keyFinding: `Both Bottler GP (${fmtPct(bottlerGpImpactPct)}) and System GP (${fmtPct(systemGpImpactPct)}) decline as demand contraction erodes fixed-cost recovery.`,
+      businessImplication: `Reducing pack size risks shopper value perception and competitive leakage without delivering compensatory earnings.`,
+      recommendedAction:
+        brandGroup && brandGroup !== 'TS'
+          ? `Hold ${basePackSizeLabel} for ${brandScopeLabel} and focus downsizing evaluation on higher-equity brands (TS).`
+          : `Retain the existing ${basePackSizeLabel} pack and evaluate localized price or promotional levers instead.`,
+    };
+  }
+
+  // Price Change Simulation
+  const objectiveLabel = `Price Change · ${brandScopeLabel} (₹${currentPrice} → ₹${newPrice})`;
+
+  if (bottlerPos && systemPos && nsvPos) {
+    return {
+      objectiveLabel,
+      headline: `Higher price realization outweighs volume elasticity to grow revenue and total profit.`,
+      decisionLabel: 'Proceed',
+      decisionTone: 'positive',
+      keyFinding: `Moving to ₹${newPrice} lifts NSV (${fmtPct(nsvImpactPct)}), Bottler GP (${fmtPct(bottlerGpImpactPct)}), and System GP (${fmtPct(systemGpImpactPct)}) despite moderate demand drop (${fmtPct(transactionImpactPct)}).`,
+      businessImplication:
+        compPct >= 40
+          ? `Financial upside is strong, though ${compPct}% competitive switching warrants disciplined post-increase tracking.`
+          : `Brand equity absorbs the ₹${newPrice - currentPrice} step-up cleanly, strengthening margins across the value chain.`,
+      recommendedAction:
+        compPct >= 40
+          ? `Execute ₹${newPrice} pricing with targeted defense promos in accounts most exposed to rival value packs.`
+          : `Implement ₹${newPrice} pricing across ${brandScopeLabel} and monitor repeat velocity during the transition window.`,
+    };
+  }
+
+  if (bottlerPos && !systemPos) {
+    return {
+      objectiveLabel,
+      headline: `Price-up boosts Bottler earnings, but lower unit volume compresses System GP.`,
+      decisionLabel: 'Targeted Rollout',
+      decisionTone: 'neutral',
+      keyFinding: `Higher realization lifts Bottler GP (${fmtPct(bottlerGpImpactPct)}), yet transaction loss (${fmtPct(transactionImpactPct)}) pushes System GP negative (${fmtPct(systemGpImpactPct)}).`,
+      businessImplication: `Over-indexing on shelf price gains at the expense of case volume risks franchise reach and long-term share.`,
+      recommendedAction: `Apply ₹${newPrice} selectively in low-elasticity channels while preserving ₹${currentPrice} entry points where rivals undercut.`,
+    };
+  }
+
+  if (bottlerPos) {
+    return {
+      objectiveLabel,
+      headline: `Bottler GP improves, but revenue contraction limits broad pricing upside.`,
+      decisionLabel: 'Selective Test',
+      decisionTone: 'neutral',
+      keyFinding: `Margin expansion supports Bottler GP (${fmtPct(bottlerGpImpactPct)}), while NSV slips (${fmtPct(nsvImpactPct)}) on softer demand.`,
+      businessImplication: `Pursuing pure price realization sacrifices top-line scale and increases vulnerability to lower-price alternatives.`,
+      recommendedAction: `Limit ₹${newPrice} to inelastic outlets and pair price execution with targeted promotional support to stabilize revenue.`,
+    };
+  }
+
+  return {
+    objectiveLabel,
+    headline: `Demand loss outweighs unit price gains, eroding both revenue and value-chain profit.`,
+    decisionLabel: 'Reassess',
+    decisionTone: 'negative',
+    keyFinding: `Price elasticity drives a sharp contraction in transactions (${fmtPct(transactionImpactPct)}), pulling down Bottler GP (${fmtPct(bottlerGpImpactPct)}) and System GP (${fmtPct(systemGpImpactPct)}).`,
+    businessImplication: `Broadly moving to ₹${newPrice} risks accelerating shopper switching without protecting overall profitability.`,
+    recommendedAction: `Hold the ₹${currentPrice} price point for ${brandScopeLabel} and explore smaller pack-price architecture or cost optimizations.`,
+  };
+}
+
 export function computeSimulation(
   sku: SkuRecord,
   requestedPrice: number
@@ -1466,6 +1616,22 @@ export function computeSimulation(
     volumeSourcingSections,
   });
 
+  const executiveSummary = buildExecutiveSummary({
+    brandScopeLabel: sku.name,
+    changeType: 'price',
+    basePackSizeLabel: sku.packSizeLabel,
+    simPackSizeLabel: sku.packSizeLabel,
+    currentPrice,
+    newPrice,
+    transactionImpactPct,
+    volumeUcImpactPct,
+    nsvImpactPct: point.nsvPct,
+    bottlerGpImpactPct,
+    bottlerGmImpactPts,
+    systemGpImpactPct,
+    volumeSourcingSections,
+  });
+
   const confidenceNote =
     sku.agreement === 'High'
       ? 'both methods agree closely'
@@ -1570,6 +1736,7 @@ export function computeSimulation(
     portfolioWaterfallInr,
     valueChainRows,
     insights,
+    executiveSummary,
     businessSummary,
     volumeSourceTitle,
     volumeSourceSubtitle,
@@ -2049,6 +2216,23 @@ export function computePresetScenario(
     nettedIntraGroupUc,
   });
 
+  const executiveSummary = buildExecutiveSummary({
+    brandScopeLabel,
+    brandGroup: activeGroup,
+    changeType,
+    basePackSizeLabel,
+    simPackSizeLabel,
+    currentPrice,
+    newPrice,
+    transactionImpactPct,
+    volumeUcImpactPct,
+    nsvImpactPct,
+    bottlerGpImpactPct,
+    bottlerGmImpactPts,
+    systemGpImpactPct,
+    volumeSourcingSections,
+  });
+
   const priceChangePct =
     currentPrice > 0
       ? Number((((newPrice - currentPrice) / currentPrice) * 100).toFixed(1))
@@ -2161,6 +2345,7 @@ export function computePresetScenario(
     portfolioWaterfallInr: [],
     valueChainRows,
     insights,
+    executiveSummary,
     businessSummary,
     volumeSourceTitle: isVolumeLoss
       ? 'Where does the lost volume go?'

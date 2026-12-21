@@ -14,6 +14,7 @@ import {
   formatCompactNumber,
 } from '../utils/formatters';
 import { BusinessSummarySection } from './BusinessSummarySection';
+import { ExecutiveSummarySection } from './ExecutiveSummarySection';
 import { VolumeMovementSection } from './VolumeMovementSection';
 
 interface AgenticSimulationCardProps {
@@ -180,42 +181,25 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
         </button>
       </div>
 
-      {/* Live Brand-Grouping Executive Summary */}
-      <div className="bg-white border border-gray-200 rounded-lg px-3.5 py-2.5 text-[11.5px] text-gray-800 leading-relaxed">
-        <span className="font-bold text-[#111827]">
-          {selectedGroup} ({BRAND_GROUP_DESC[selectedGroup]}) Summary:
-        </span>{' '}
-        {simResult.changeType === 'packSize'
-          ? `Downsizing ${selectedGroup} from ${simResult.basePackSizeLabel} to ${simResult.simPackSizeLabel} at ₹${simResult.newPrice}`
-          : `Moving ${selectedGroup} ${simResult.basePackSizeLabel} from ₹${simResult.currentPrice} to ₹${simResult.newPrice}`}{' '}
-        in {filters.state} shifts Transactions{' '}
-        <span className={`font-semibold tabular-nums ${toneClass(simResult.transactionImpactPct)}`}>
-          {fmtSignPct(simResult.transactionImpactPct)} ({formatCompactNumber(simResult.transactionDelta, true)})
-        </span>
-        , Volume (UC){' '}
-        <span className={`font-semibold tabular-nums ${toneClass(simResult.volumeUcImpactPct)}`}>
-          {fmtSignPct(simResult.volumeUcImpactPct)} ({formatCompactNumber(simResult.volumeUcDelta, true)} UC)
-        </span>
-        , NSV{' '}
-        <span className={`font-semibold tabular-nums ${toneClass(simResult.nsvImpactPct)}`}>
-          {fmtSignPct(simResult.nsvImpactPct)} ({formatCompactCurrency(simResult.nsvDeltaInr, true)})
-        </span>
-        , Bottler GP{' '}
-        <span className={`font-semibold tabular-nums ${toneClass(simResult.bottlerGpImpactPct)}`}>
-          {fmtSignPct(simResult.bottlerGpImpactPct)} ({formatCompactCurrency(simResult.bottlerGpDeltaInr, true)})
-        </span>
-        , and System GP{' '}
-        <span className={`font-semibold tabular-nums ${toneClass(simResult.systemGpImpactPct)}`}>
-          {fmtSignPct(simResult.systemGpImpactPct)} ({formatCompactCurrency(simResult.systemGpDeltaInr, true)})
-        </span>
-        .
-      </div>
+      {/* 1. Executive Summary */}
+      <ExecutiveSummarySection
+        summary={simResult.executiveSummary}
+        sectionNumber={1}
+        compact
+      />
 
-      {/* 1. Base vs Simulated Scenario (8 Ordered KPI Tiles Only) */}
+      {/* 2. Business Summary & Key Insights */}
+      <BusinessSummarySection
+        summary={simResult.businessSummary}
+        sectionNumber={2}
+        compact
+      />
+
+      {/* 3. Base vs Simulated Scenario (8 Ordered KPI Tiles Only) */}
       <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
           <div className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
-            1. Base vs Simulated Scenario ({selectedGroup})
+            3. Base vs Simulated Scenario ({selectedGroup})
           </div>
           <span className="text-[10px] text-gray-400">
             {simResult.changeType === 'packSize'
@@ -255,13 +239,13 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
         </div>
       </div>
 
-      {/* 2. Where does the extra/lost volume come from? */}
-      <VolumeMovementSection simResult={simResult} sectionNumber={2} compact />
+      {/* 4. Where does the extra/lost volume come from? */}
+      <VolumeMovementSection simResult={simResult} sectionNumber={4} compact />
 
-      {/* 3. Value Chain Summary */}
+      {/* 5. Value Chain Summary */}
       <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-2">
         <div className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
-          3. Value Chain Summary
+          5. Value Chain Summary
         </div>
         <div className="overflow-x-auto border border-gray-200 rounded-lg">
           <table className="w-full text-left border-collapse text-[10.5px] tabular-nums">
@@ -332,13 +316,6 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
           </table>
         </div>
       </div>
-
-      {/* 4. Business Summary & Key Insights */}
-      <BusinessSummarySection
-        summary={simResult.businessSummary}
-        sectionNumber={4}
-        compact
-      />
     </div>
   );
 };

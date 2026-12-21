@@ -4,6 +4,7 @@ import {
   RoleOfPackDashboardData,
   RoleOfPackSectionData,
 } from '../types/rgm';
+import { ExecutiveSummarySection } from './ExecutiveSummarySection';
 
 interface RoleOfPackDashboardProps {
   data: RoleOfPackDashboardData;
@@ -375,6 +376,80 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
 
   return (
     <div className="space-y-3.5">
+      {/* 1. EXECUTIVE SUMMARY */}
+      <ExecutiveSummarySection
+        summary={section.executiveSummary}
+        sectionNumber={1}
+        compact
+      />
+
+      {/* 2. BUSINESS SUMMARY & KEY INSIGHTS */}
+      {section.insightsSummary && section.insightsSummary.length > 0 && (
+        <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
+              2. Business Summary &amp; Key Insights ({section.packTypeLabel} · {section.sectionTitle})
+            </h4>
+            <span className="text-[10.5px] text-gray-500 font-medium">
+              Telangana · 2023–2025
+            </span>
+          </div>
+
+          <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg bg-[#FAFAFB]">
+            {section.insightsSummary.map((item) => {
+              const toneBadge =
+                item.tone === 'positive' ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-[#ECFDF3] text-[#15803D] border border-[#BBF7D0]">
+                    <ArrowUpRight className="w-2.5 h-2.5" />
+                    Positive
+                  </span>
+                ) : item.tone === 'negative' ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA]">
+                    <ArrowDownRight className="w-2.5 h-2.5" />
+                    Negative
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-gray-100 text-gray-700 border border-gray-200">
+                    <Minus className="w-2.5 h-2.5" />
+                    Neutral
+                  </span>
+                );
+
+              return (
+                <div
+                  key={item.title}
+                  className="px-3 py-2.5 flex flex-col gap-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold text-[#111827]">
+                        {item.title}
+                      </span>
+                      {item.highlights && item.highlights.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {item.highlights.map((metric) => (
+                            <span
+                              key={metric}
+                              className="px-1.5 py-0.5 rounded bg-white border border-gray-200 text-[9.5px] font-semibold text-gray-800 tabular-nums"
+                            >
+                              {metric}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    {toneBadge}
+                  </div>
+                  <p className="text-[11.5px] text-gray-700 leading-snug">
+                    {item.detail}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* SECTION A: ROLE OF PACK */}
       <div className="bg-white border border-gray-200 rounded-xl p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100">
@@ -718,73 +793,6 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
           </div>
         </div>
       </div>
-
-      {/* SECTION E: KEY PERFORMANCE INSIGHTS SUMMARY (aligned with Pack/Price simulation Business Summary style) */}
-      {section.insightsSummary && section.insightsSummary.length > 0 && (
-        <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
-              Key Performance Insights ({section.packTypeLabel} · {section.sectionTitle})
-            </h4>
-            <span className="text-[10.5px] text-gray-500 font-medium">
-              Telangana · 2023–2025
-            </span>
-          </div>
-
-          <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg bg-[#FAFAFB]">
-            {section.insightsSummary.map((item) => {
-              const toneBadge =
-                item.tone === 'positive' ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-[#ECFDF3] text-[#15803D] border border-[#BBF7D0]">
-                    <ArrowUpRight className="w-2.5 h-2.5" />
-                    Positive
-                  </span>
-                ) : item.tone === 'negative' ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA]">
-                    <ArrowDownRight className="w-2.5 h-2.5" />
-                    Negative
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-gray-100 text-gray-700 border border-gray-200">
-                    <Minus className="w-2.5 h-2.5" />
-                    Neutral
-                  </span>
-                );
-
-              return (
-                <div
-                  key={item.title}
-                  className="px-3 py-2.5 flex flex-col gap-1.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-bold text-[#111827]">
-                        {item.title}
-                      </span>
-                      {item.highlights && item.highlights.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {item.highlights.map((metric) => (
-                            <span
-                              key={metric}
-                              className="px-1.5 py-0.5 rounded bg-white border border-gray-200 text-[9.5px] font-semibold text-gray-800 tabular-nums"
-                            >
-                              {metric}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    {toneBadge}
-                  </div>
-                  <p className="text-[11.5px] text-gray-700 leading-snug">
-                    {item.detail}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
     </div>
   );
 };

@@ -21,6 +21,7 @@ import {
   formatCompactNumber,
 } from '../utils/formatters';
 import { BusinessSummarySection } from './BusinessSummarySection';
+import { ExecutiveSummarySection } from './ExecutiveSummarySection';
 import { VolumeMovementSection } from './VolumeMovementSection';
 
 const BRAND_GROUPS: BrandGroup[] = ['ALL', 'CFL', 'TS'];
@@ -480,7 +481,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
           }`}
         >
           {/* Compact Scenario Header */}
-          <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 shadow-2xs space-y-2">
+          <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-[15.5px] font-bold text-[#111827] tracking-tight tabular-nums">
@@ -501,43 +502,25 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                 </span>
               </div>
             </div>
-
-            <div className="pt-2 border-t border-gray-100 text-[11.5px] text-gray-700 leading-relaxed">
-              <span className="font-bold text-[#111827]">
-                {resultGroup} ({BRAND_GROUP_DESC[resultGroup]}) Summary:
-              </span>{' '}
-              {simResult.changeType === 'packSize'
-                ? `Downsizing ${resultGroup} from ${simResult.basePackSizeLabel} to ${simResult.simPackSizeLabel} at ₹${simResult.newPrice}`
-                : `Moving ${resultGroup} ${simResult.basePackSizeLabel} from ₹${simResult.currentPrice} to ₹${simResult.newPrice}`}{' '}
-              in {simResult.sku.state} shifts Transactions{' '}
-              <span className={`font-semibold tabular-nums ${toneClass(simResult.transactionImpactPct)}`}>
-                {fmtSignPct(simResult.transactionImpactPct)} ({formatCompactNumber(simResult.transactionDelta, true)})
-              </span>
-              , Volume (UC){' '}
-              <span className={`font-semibold tabular-nums ${toneClass(simResult.volumeUcImpactPct)}`}>
-                {fmtSignPct(simResult.volumeUcImpactPct)} ({formatCompactNumber(simResult.volumeUcDelta, true)} UC)
-              </span>
-              , NSV{' '}
-              <span className={`font-semibold tabular-nums ${toneClass(simResult.nsvImpactPct)}`}>
-                {fmtSignPct(simResult.nsvImpactPct)} ({formatCompactCurrency(simResult.nsvDeltaInr, true)})
-              </span>
-              , Bottler GP{' '}
-              <span className={`font-semibold tabular-nums ${toneClass(simResult.bottlerGpImpactPct)}`}>
-                {fmtSignPct(simResult.bottlerGpImpactPct)} ({formatCompactCurrency(simResult.bottlerGpDeltaInr, true)})
-              </span>
-              , and System GP{' '}
-              <span className={`font-semibold tabular-nums ${toneClass(simResult.systemGpImpactPct)}`}>
-                {fmtSignPct(simResult.systemGpImpactPct)} ({formatCompactCurrency(simResult.systemGpDeltaInr, true)})
-              </span>
-              .
-            </div>
           </div>
 
-          {/* SECTION 1: BASE VS SIMULATED SCENARIO (KPI Tiles Only — All 8 KPIs) */}
+          {/* SECTION 1: EXECUTIVE SUMMARY */}
+          <ExecutiveSummarySection
+            summary={simResult.executiveSummary}
+            sectionNumber={1}
+          />
+
+          {/* SECTION 2: BUSINESS SUMMARY & KEY INSIGHTS */}
+          <BusinessSummarySection
+            summary={simResult.businessSummary}
+            sectionNumber={2}
+          />
+
+          {/* SECTION 3: BASE VS SIMULATED SCENARIO (KPI Tiles Only — All 8 KPIs) */}
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
-                1. Base vs Simulated Scenario
+                3. Base vs Simulated Scenario
               </h3>
               <span className="text-[10.5px] text-gray-400">
                 Base ({simResult.basePackSizeLabel} @ ₹{simResult.currentPrice}) vs Simulated ({simResult.simPackSizeLabel} @ ₹{simResult.newPrice})
@@ -584,15 +567,15 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
             </div>
           </div>
 
-          {/* SECTION 2: WHERE DOES THE EXTRA VOLUME COME FROM? */}
-          <VolumeMovementSection simResult={simResult} sectionNumber={2} />
+          {/* SECTION 4: WHERE DOES THE EXTRA VOLUME COME FROM? */}
+          <VolumeMovementSection simResult={simResult} sectionNumber={4} />
 
-          {/* SECTION 3: VALUE CHAIN SUMMARY */}
+          {/* SECTION 5: VALUE CHAIN SUMMARY */}
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
-                  3. Value Chain Summary
+                  5. Value Chain Summary
                 </h3>
                 <p className="text-[11px] text-gray-500 mt-0.5">
                   Per-case economics and total CCI Operating Unit + Bottler + System GP comparison
@@ -683,12 +666,6 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
               </table>
             </div>
           </div>
-
-          {/* SECTION 4: BUSINESS SUMMARY & KEY INSIGHTS */}
-          <BusinessSummarySection
-            summary={simResult.businessSummary}
-            sectionNumber={4}
-          />
         </section>
       </div>
     </div>

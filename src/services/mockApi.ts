@@ -550,6 +550,19 @@ function buildTelanganaRoleOfPackDashboard(
         compWdVal: 12.2,
       },
     ],
+    executiveSummary: {
+      objectiveLabel: 'Pack Performance · OTG (740ml)',
+      headline:
+        'Household demand stays loyal, but outlet erosion and value-tier expansion are driving share loss.',
+      decisionLabel: 'Defend & Rebuild',
+      decisionTone: 'negative',
+      keyFinding:
+        'Repeat frequency rose strongly (2.4x → 3.3x) with steady penetration, yet secondary billed outlets dropped sharply alongside declining value share.',
+      businessImplication:
+        'Loss of weighted distribution leaves price-sensitive impulse occasions exposed to faster-expanding lower-price competitors.',
+      recommendedAction:
+        'Prioritize outlet reactivation in high-velocity territories and deploy targeted trade defense where lower-price rivals are gaining weighted distribution.',
+    },
     insightsSummary: [
       {
         title: '1. Household Penetration',
@@ -642,6 +655,19 @@ function buildTelanganaRoleOfPackDashboard(
         compWdVal: 0.8,
       },
     ],
+    executiveSummary: {
+      objectiveLabel: 'Pack Performance · Party (2.25L)',
+      headline:
+        'Dominant share and higher repeat buying validate the ₹100 price point, though outlet contraction caps upside.',
+      decisionLabel: 'Protect & Scale',
+      decisionTone: 'positive',
+      keyFinding:
+        'Value share strengthened to 99.1% and household frequency climbed to 3.9x, while billed outlets declined from 2023 peaks.',
+      businessImplication:
+        'Strong at-home brand equity sustains pricing power, but shrinking retail reach restricts incremental household recruitment and volume growth.',
+      recommendedAction:
+        'Hold the ₹100 price anchor and run pre-season outlet recovery drives across lapsed general-trade and grocery accounts.',
+    },
     insightsSummary: [
       {
         title: '1. Household Penetration',

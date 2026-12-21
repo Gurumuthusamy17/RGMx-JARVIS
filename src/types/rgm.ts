@@ -163,6 +163,16 @@ export interface BusinessSummaryItem {
   tone: 'positive' | 'negative' | 'neutral';
 }
 
+export interface ExecutiveSummaryData {
+  objectiveLabel: string;
+  headline: string;
+  decisionLabel: string;
+  decisionTone: 'positive' | 'negative' | 'neutral';
+  keyFinding: string;
+  businessImplication: string;
+  recommendedAction: string;
+}
+
 export interface BusinessSummaryData {
   brandGroupLabel: string;
   items: BusinessSummaryItem[];
@@ -292,6 +302,7 @@ export interface SimulationResult {
   portfolioWaterfallInr: WaterfallStep[];
   valueChainRows: ValueChainLineItem[];
   insights: SimulationInsightItem[];
+  executiveSummary: ExecutiveSummaryData;
   businessSummary: BusinessSummaryData;
   volumeSourceTitle: string;
   volumeSourceSubtitle: string;
@@ -456,6 +467,7 @@ export interface RoleOfPackSectionData {
   marketShareRows: RoleOfPackMarketShareRow[];
   distributionBanner: string;
   distributionRows: RoleOfPackDistRow[];
+  executiveSummary: ExecutiveSummaryData;
   insightsSummary: {
     title: string;
     detail: string;
