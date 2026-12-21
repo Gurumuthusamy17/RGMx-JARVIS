@@ -1,7 +1,8 @@
 export type StateFilter = 'Telangana';
 export type CategoryFilter = 'Sparkling';
 export type PackTypeFilter = 'All' | 'PET 750.00ML' | 'PET 2.25L';
-export type TabId = 'assistant' | 'simulator' | 'insights';
+export type BrandGroup = 'ALL' | 'CFL' | 'TS';
+export type TabId = 'assistant' | 'simulator';
 
 export interface GlobalFilters {
   state: StateFilter;
@@ -154,6 +155,23 @@ export interface SimulationInsightItem {
   tone: 'positive' | 'negative' | 'neutral';
 }
 
+export interface BusinessSummaryItem {
+  id: 'gp-impact' | 'key-performance' | 'volume-movement' | 'value-chain';
+  heading: string;
+  statement: string;
+  highlights: string[];
+  tone: 'positive' | 'negative' | 'neutral';
+}
+
+export interface BusinessSummaryData {
+  brandGroupLabel: string;
+  items: BusinessSummaryItem[];
+  recommendedAction: {
+    statement: string;
+    tone: 'positive' | 'negative' | 'neutral';
+  };
+}
+
 export type VolumeSourcingSectionKey = 'internal' | 'competition' | 'category';
 
 export interface VolumeSourcingSkuItem {
@@ -179,7 +197,7 @@ export interface SimulationResult {
   scenarioId?: ScenarioPresetId;
   scenarioTitle: string;
   brandScopeLabel: string;
-  selectedBrands?: string[];
+  brandGroup?: BrandGroup;
   changeType: ChangeType;
   basePackSizeLabel: string;
   simPackSizeLabel: string;
@@ -274,10 +292,12 @@ export interface SimulationResult {
   portfolioWaterfallInr: WaterfallStep[];
   valueChainRows: ValueChainLineItem[];
   insights: SimulationInsightItem[];
+  businessSummary: BusinessSummaryData;
   volumeSourceTitle: string;
   volumeSourceSubtitle: string;
   volumeSources: SourceOfVolumeItem[];
   volumeSourcingSections: VolumeSourcingSection[];
+  nettedIntraGroupUc?: number;
   curvePoints: PriceCurvePoint[];
   nsvBestPrice: number;
   gpBestPrice: number;
@@ -319,7 +339,7 @@ export interface QuickScenarioPreset {
   presetId?: ScenarioPresetId;
   changeType?: ChangeType;
   brandScope?: string;
-  defaultBrands?: string[];
+  defaultBrandGroup?: BrandGroup;
   basePackSize?: string;
   simPackSize?: string;
   basePrice?: number;
@@ -346,9 +366,8 @@ export interface ChatFollowUp {
     skuId: string;
     targetPrice: number;
     presetId?: ScenarioPresetId;
-    selectedBrands?: string[];
+    brandGroup?: BrandGroup;
   };
-  openInsights?: boolean;
 }
 
 export interface ChatComparisonChartItem {
@@ -378,7 +397,7 @@ export interface RoleOfPackHhpPeriod {
 
 export interface RoleOfPackHhpFreqCluster {
   region: string;
-  values: [number, number, number, number]; // MAT Aug'22, Aug'23, Aug'24, Aug'25
+  values: [number, number, number]; // MAT Aug'23, Aug'24, Aug'25
 }
 
 export interface RoleOfPackMarketShareRow {
@@ -390,8 +409,6 @@ export interface RoleOfPackMarketShareRow {
   ytd24Tone?: 'positive' | 'negative' | 'neutral';
   ytd25ValMs: string;
   ytd25Tone?: 'positive' | 'negative' | 'neutral';
-  pciConfig: string;
-  campaConfig: string;
 }
 
 export interface RoleOfPackDistRow {
@@ -439,6 +456,12 @@ export interface RoleOfPackSectionData {
   marketShareRows: RoleOfPackMarketShareRow[];
   distributionBanner: string;
   distributionRows: RoleOfPackDistRow[];
+  insightsSummary: {
+    title: string;
+    detail: string;
+    highlights?: string[];
+    tone?: 'positive' | 'negative' | 'neutral';
+  }[];
 }
 
 export interface RoleOfPackDashboardData {
@@ -449,8 +472,8 @@ export interface RoleOfPackDashboardData {
 
 export interface ChatSimulationPayload {
   presetId: ScenarioPresetId;
-  availableBrands: string[];
-  defaultBrands: string[];
+  availableBrandGroups: BrandGroup[];
+  defaultBrandGroup: BrandGroup;
   initialResult: SimulationResult;
 }
 
@@ -472,16 +495,4 @@ export interface ChatMessage {
   simulationCard?: ChatSimulationPayload;
   followUps?: ChatFollowUp[];
   timestamp: string;
-}
-
-export interface InsightsDatasetResponse {
-  state: StateFilter;
-  category: CategoryFilter;
-  packType: PackTypeFilter;
-  skusInScope: number;
-  readyForModelling: number;
-  salesHistoryMonths: number;
-  surveyRespondents: number;
-  skus: SkuRecord[];
-  priceLadder: SkuRecord[];
 }

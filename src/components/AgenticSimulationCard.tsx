@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { runPresetSimulation } from '../services/mockApi';
+import { BRAND_GROUP_DESC } from '../services/simulationEngine';
 import {
+  BrandGroup,
   ChatSimulationPayload,
   GlobalFilters,
   ScenarioPresetId,
@@ -11,10 +13,8 @@ import {
   formatCompactCurrency,
   formatCompactNumber,
 } from '../utils/formatters';
-import {
-  BaseVsSimulatedChart,
-  VolumeSourcingBarChart,
-} from './SimulatorCharts';
+import { BusinessSummarySection } from './BusinessSummarySection';
+import { VolumeMovementSection } from './VolumeMovementSection';
 
 interface AgenticSimulationCardProps {
   filters: GlobalFilters;
@@ -23,7 +23,7 @@ interface AgenticSimulationCardProps {
     skuId: string,
     targetPrice: number,
     presetId: ScenarioPresetId,
-    selectedBrands: string[]
+    brandGroup: BrandGroup
   ) => void;
 }
 
@@ -32,8 +32,8 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
   payload,
   onOpenInSimulator,
 }) => {
-  const [selectedBrand, setSelectedBrand] = useState<string>(
-    payload.defaultBrands[0] ?? payload.availableBrands[0] ?? 'Coca-Cola'
+  const [selectedGroup, setSelectedGroup] = useState<BrandGroup>(
+    payload.defaultBrandGroup ?? payload.availableBrandGroups[0] ?? 'ALL'
   );
   const [simResult, setSimResult] = useState<SimulationResult>(
     payload.initialResult
@@ -41,17 +41,17 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
   const [isUpdating, setIsUpdating] = useState(false);
 
   useEffect(() => {
-    setSelectedBrand(
-      payload.defaultBrands[0] ?? payload.availableBrands[0] ?? 'Coca-Cola'
+    setSelectedGroup(
+      payload.defaultBrandGroup ?? payload.availableBrandGroups[0] ?? 'ALL'
     );
     setSimResult(payload.initialResult);
   }, [payload]);
 
-  const handleSelectBrand = (brand: string) => {
-    if (brand === selectedBrand) return;
-    setSelectedBrand(brand);
+  const handleSelectGroup = (group: BrandGroup) => {
+    if (group === selectedGroup) return;
+    setSelectedGroup(group);
     setIsUpdating(true);
-    runPresetSimulation(filters, payload.presetId, [brand]).then((res) => {
+    runPresetSimulation(filters, payload.presetId, group).then((res) => {
       setSimResult(res);
       setIsUpdating(false);
     });
@@ -61,8 +61,6 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
   const fmtSignPts = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)} pts`;
   const toneClass = (val: number) =>
     val > 0 ? 'text-[#15803D]' : val < 0 ? 'text-[#DC2626]' : 'text-[#6B7280]';
-
-  const isVolumeLoss = simResult.transactionDelta < 0;
 
   const kpis = [
     {
@@ -137,29 +135,32 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
         isUpdating ? 'opacity-70' : 'opacity-100'
       }`}
     >
-      {/* Top-line Single-Brand Selector */}
+      {/* Top-line Brand Grouping Selector */}
       <div className="bg-white border border-gray-200 rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[11px] font-bold text-[#111827]">
-            Brand:
+            Brand Grouping:
           </span>
-          {payload.availableBrands.map((brand) => {
-            const active = selectedBrand === brand;
+          {payload.availableBrandGroups.map((group) => {
+            const active = selectedGroup === group;
             return (
               <button
-                key={brand}
+                key={group}
                 type="button"
-                onClick={() => handleSelectBrand(brand)}
+                onClick={() => handleSelectGroup(group)}
                 className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#E11923] text-white border-[#E11923] font-semibold shadow-2xs'
                     : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
                 }`}
               >
-                {brand}
+                {group}
               </button>
             );
           })}
+          <span className="text-[10.5px] text-gray-500">
+            · {BRAND_GROUP_DESC[selectedGroup]}
+          </span>
         </div>
 
         <button
@@ -169,7 +170,7 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
               simResult.sku.id,
               simResult.newPrice,
               payload.presetId,
-              [selectedBrand]
+              selectedGroup
             )
           }
           className="inline-flex items-center gap-1 bg-[#FDF2F2] hover:bg-[#FBE4E4] text-[#B91C1C] border border-[#F5C2C7] rounded-full px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer"
@@ -179,14 +180,14 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
         </button>
       </div>
 
-      {/* Live Brand-Specific Executive Summary */}
+      {/* Live Brand-Grouping Executive Summary */}
       <div className="bg-white border border-gray-200 rounded-lg px-3.5 py-2.5 text-[11.5px] text-gray-800 leading-relaxed">
         <span className="font-bold text-[#111827]">
-          {simResult.brandScopeLabel} Summary:
+          {selectedGroup} ({BRAND_GROUP_DESC[selectedGroup]}) Summary:
         </span>{' '}
         {simResult.changeType === 'packSize'
-          ? `Downsizing ${simResult.brandScopeLabel} from ${simResult.basePackSizeLabel} to ${simResult.simPackSizeLabel} at ₹${simResult.newPrice}`
-          : `Moving ${simResult.brandScopeLabel} ${simResult.basePackSizeLabel} from ₹${simResult.currentPrice} to ₹${simResult.newPrice}`}{' '}
+          ? `Downsizing ${selectedGroup} from ${simResult.basePackSizeLabel} to ${simResult.simPackSizeLabel} at ₹${simResult.newPrice}`
+          : `Moving ${selectedGroup} ${simResult.basePackSizeLabel} from ₹${simResult.currentPrice} to ₹${simResult.newPrice}`}{' '}
         in {filters.state} shifts Transactions{' '}
         <span className={`font-semibold tabular-nums ${toneClass(simResult.transactionImpactPct)}`}>
           {fmtSignPct(simResult.transactionImpactPct)} ({formatCompactNumber(simResult.transactionDelta, true)})
@@ -210,11 +211,11 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
         .
       </div>
 
-      {/* 1. High-Level KPI Summary (8 Ordered KPIs) */}
+      {/* 1. Base vs Simulated Scenario (8 Ordered KPI Tiles Only) */}
       <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
           <div className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
-            1. High-Level KPI Summary ({simResult.brandScopeLabel})
+            1. Base vs Simulated Scenario ({selectedGroup})
           </div>
           <span className="text-[10px] text-gray-400">
             {simResult.changeType === 'packSize'
@@ -254,81 +255,13 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
         </div>
       </div>
 
-      {/* 2. Base vs Simulated Scenario (Bar Chart Only — All 8 KPIs) */}
-      <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-2">
-        <div>
-          <div className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
-            2. Base vs Simulated Scenario
-          </div>
-          <p className="text-[10.5px] text-gray-500">
-            All 8 KPIs with % / pts change and absolute change ({simResult.brandScopeLabel})
-          </p>
-        </div>
-        <BaseVsSimulatedChart sim={simResult} />
-      </div>
+      {/* 2. Where does the extra/lost volume come from? */}
+      <VolumeMovementSection simResult={simResult} sectionNumber={2} compact />
 
-      {/* 3. Where does the extra/lost volume come from? */}
-      <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-3">
-        <div>
-          <div className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
-            3. {simResult.volumeSourceTitle}
-          </div>
-          <p className="text-[10.5px] text-gray-500">
-            {simResult.volumeSourceSubtitle}
-          </p>
-        </div>
-        <VolumeSourcingBarChart
-          sections={simResult.volumeSourcingSections}
-          isLoss={isVolumeLoss}
-        />
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 pt-2 border-t border-gray-100">
-          {simResult.volumeSourcingSections.map((sec) => {
-            const signPrefix =
-              simResult.transactionDelta === 0
-                ? ''
-                : isVolumeLoss
-                  ? '-'
-                  : '+';
-            return (
-              <div
-                key={sec.key}
-                className="bg-[#FAFAFB] border border-gray-200 rounded-lg overflow-hidden"
-              >
-                <div className="px-2.5 py-1.5 bg-white border-b border-gray-200 flex items-center justify-between gap-2 text-[10.5px] font-bold text-[#111827]">
-                  <span className="truncate">{sec.title}</span>
-                  <span className="tabular-nums shrink-0">{sec.pct}%</span>
-                </div>
-                <table className="w-full text-left border-collapse text-[10px] tabular-nums">
-                  <tbody>
-                    {sec.skus.map((item) => (
-                      <tr
-                        key={item.skuName}
-                        className="border-b last:border-b-0 border-gray-100"
-                      >
-                        <td className="py-1 px-2.5 font-medium text-gray-800 truncate max-w-[140px]">
-                          {item.skuName}
-                        </td>
-                        <td className="py-1 px-1.5 text-right font-semibold text-gray-700">
-                          {item.pct}%
-                        </td>
-                        <td className="py-1 px-2 text-right text-gray-600 whitespace-nowrap">
-                          {signPrefix}
-                          {formatCompactNumber(item.volumeUc)} UC
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 4. Value Chain Summary */}
+      {/* 3. Value Chain Summary */}
       <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-2">
         <div className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
-          4. Value Chain Summary
+          3. Value Chain Summary
         </div>
         <div className="overflow-x-auto border border-gray-200 rounded-lg">
           <table className="w-full text-left border-collapse text-[10.5px] tabular-nums">
@@ -400,37 +333,12 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
         </div>
       </div>
 
-      {/* 5. Simulation Insights & Recommended Actions */}
-      <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-2">
-        <div className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
-          5. Simulation Insights &amp; Recommended Actions
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {simResult.insights.map((ins) => {
-            const badgeClass =
-              ins.tone === 'positive'
-                ? 'text-[#15803D] bg-[#ECFDF3] border-[#BBF7D0]'
-                : ins.tone === 'negative'
-                  ? 'text-[#B91C1C] bg-[#FEE2E2] border-[#FECACA]'
-                  : 'text-[#111827] bg-gray-100 border-gray-200';
-            return (
-              <div
-                key={ins.category}
-                className="bg-[#FAFAFB] border border-gray-200 rounded-lg p-2.5 space-y-1"
-              >
-                <span
-                  className={`inline-block px-2 py-0.5 rounded border text-[9px] font-bold tracking-wide ${badgeClass}`}
-                >
-                  {ins.category}
-                </span>
-                <p className="text-[11px] text-gray-800 leading-snug">
-                  {ins.summary}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      {/* 4. Business Summary & Key Insights */}
+      <BusinessSummarySection
+        summary={simResult.businessSummary}
+        sectionNumber={4}
+        compact
+      />
     </div>
   );
 };

@@ -1,7 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ChevronDown,
-  Info,
   Lock,
   Play,
 } from 'lucide-react';
@@ -9,47 +7,33 @@ import {
   fetchQuickScenarios,
   fetchSkus,
   runPresetSimulation,
-  runPriceSimulation,
-  snapToTestedPrice,
 } from '../services/mockApi';
-import { getDefaultScenarioPrice } from '../services/simulationEngine';
+import { BRAND_GROUP_DESC } from '../services/simulationEngine';
 import {
+  BrandGroup,
   ChangeType,
   GlobalFilters,
-  QuickScenarioPreset,
   ScenarioPresetId,
   SimulationResult,
-  SkuRecord,
 } from '../types/rgm';
 import {
   formatCompactCurrency,
   formatCompactNumber,
 } from '../utils/formatters';
-import {
-  BaseVsSimulatedChart,
-  VolumeSourcingBarChart,
-} from './SimulatorCharts';
+import { BusinessSummarySection } from './BusinessSummarySection';
+import { VolumeMovementSection } from './VolumeMovementSection';
 
-const ALL_BRANDS = ['Coca-Cola', 'Limca', 'Sprite', 'Thums Up', 'Fanta'];
+const BRAND_GROUPS: BrandGroup[] = ['ALL', 'CFL', 'TS'];
 
 interface PriceSimulatorViewProps {
   filters: GlobalFilters;
   selectedSkuId: string;
   targetPrice: number;
   selectedPresetId: ScenarioPresetId | null;
-  selectedBrands: string[];
+  selectedBrandGroup: BrandGroup;
   onSelectPreset: (presetId: ScenarioPresetId | null) => void;
-  onSelectBrands: (brands: string[]) => void;
+  onSelectBrandGroup: (group: BrandGroup) => void;
   onSelectSkuAndPrice: (skuId: string, price: number) => void;
-}
-
-function getFixedPriceForSku(sku: SkuRecord): number {
-  return getDefaultScenarioPrice(sku);
-}
-
-function inferPackSizeFromSku(sku?: SkuRecord): string {
-  if (!sku) return '740ml';
-  return sku.pack === 'PET 2.25L' ? '2.25L' : '740ml';
 }
 
 export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
@@ -57,23 +41,18 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
   selectedSkuId,
   targetPrice,
   selectedPresetId,
-  selectedBrands,
+  selectedBrandGroup,
   onSelectPreset,
-  onSelectBrands,
+  onSelectBrandGroup,
   onSelectSkuAndPrice,
 }) => {
-  const [scopedSkus, setScopedSkus] = useState<SkuRecord[]>([]);
-  const [quickScenarios, setQuickScenarios] = useState<QuickScenarioPreset[]>(
-    []
+  // Staged left-panel inputs (Brand Grouping granularity: ALL | CFL | TS)
+  const [pendingPresetId, setPendingPresetId] = useState<ScenarioPresetId>(
+    selectedPresetId ??
+      (selectedSkuId.includes('2l') ? 'q5-225l-price-up' : 'q2-740-price-up')
   );
-
-  // Staged left-panel inputs
-  const [pendingPresetId, setPendingPresetId] =
-    useState<ScenarioPresetId | null>(selectedPresetId);
-  const [pendingBrands, setPendingBrands] = useState<string[]>(
-    selectedBrands.length > 0 ? [selectedBrands[0]] : ['Coca-Cola']
-  );
-  const [pendingSkuId, setPendingSkuId] = useState<string>(selectedSkuId);
+  const [pendingBrandGroup, setPendingBrandGroup] =
+    useState<BrandGroup>(selectedBrandGroup);
   const [pendingBasePrice, setPendingBasePrice] = useState<number>(35);
   const [pendingPrice, setPendingPrice] = useState<number>(targetPrice);
   const [pendingChangeType, setPendingChangeType] = useState<ChangeType>(
@@ -91,88 +70,48 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
   const [appliedFilters, setAppliedFilters] = useState<GlobalFilters>(filters);
   const [isSimulating, setIsSimulating] = useState(false);
 
-  const pendingSku: SkuRecord | undefined =
-    scopedSkus.find((s) => s.id === pendingSkuId) ?? scopedSkus[0];
-
-  // Sync left controls + auto-run simulation whenever incoming question/filters/brands change
+  // Sync left controls + auto-run simulation whenever incoming preset/filters/brandGroup change
   useEffect(() => {
     let cancelled = false;
     setIsSimulating(true);
+
+    const activePreset: ScenarioPresetId =
+      selectedPresetId ??
+      (selectedSkuId.includes('2l') ? 'q5-225l-price-up' : 'q2-740-price-up');
 
     Promise.all([
       fetchSkus(filters),
       fetchQuickScenarios(filters.category),
     ]).then(([skus, presets]) => {
       if (cancelled || skus.length === 0) return;
-      setScopedSkus(skus);
-      setQuickScenarios(presets);
 
-      if (selectedPresetId) {
-        const matchedPreset = presets.find(
-          (p) => p.presetId === selectedPresetId
-        );
-        const brandsForRun =
-          selectedBrands.length > 0
-            ? [selectedBrands[0]]
-            : matchedPreset?.defaultBrands ?? ['Coca-Cola'];
+      const matchedPreset = presets.find((p) => p.presetId === activePreset);
+      const groupForRun: BrandGroup =
+        selectedBrandGroup ?? matchedPreset?.defaultBrandGroup ?? 'ALL';
 
-        setPendingPresetId(selectedPresetId);
-        setPendingBrands(brandsForRun);
-        const packSuffix =
-          matchedPreset?.basePackSize === '2.25L' ? 'PET 2.25L' : 'PET 750.00ML';
-        const matchedBrandSku =
-          skus.find((s) => s.brand === brandsForRun[0] && s.pack === packSuffix) ??
-          skus.find((s) => s.id === (matchedPreset?.skuId ?? selectedSkuId)) ??
-          skus[0];
-        setPendingSkuId(matchedBrandSku.id);
-        setPendingBasePrice(matchedPreset?.basePrice ?? 35);
-        setPendingPrice(matchedPreset?.targetPrice ?? targetPrice);
-        setPendingChangeType(matchedPreset?.changeType ?? 'price');
-        setPendingBasePackSize(matchedPreset?.basePackSize ?? '740ml');
-        setPendingSimPackSize(matchedPreset?.simPackSize ?? '740ml');
+      setPendingPresetId(activePreset);
+      setPendingBrandGroup(groupForRun);
+      setPendingBasePrice(matchedPreset?.basePrice ?? 35);
+      setPendingPrice(matchedPreset?.targetPrice ?? targetPrice);
+      setPendingChangeType(matchedPreset?.changeType ?? 'price');
+      setPendingBasePackSize(matchedPreset?.basePackSize ?? '740ml');
+      setPendingSimPackSize(matchedPreset?.simPackSize ?? '740ml');
 
-        runPresetSimulation(filters, selectedPresetId, brandsForRun).then(
-          (res) => {
-            if (!cancelled) {
-              setSimResult(res);
-              setAppliedFilters(filters);
-              setIsSimulating(false);
-            }
-          }
-        );
-      } else {
-        const initSku = skus.find((s) => s.id === selectedSkuId) ?? skus[0];
-        const initPrice =
-          initSku.id === selectedSkuId
-            ? snapToTestedPrice(initSku, targetPrice)
-            : getFixedPriceForSku(initSku);
-        const packLbl = inferPackSizeFromSku(initSku);
-
-        setPendingPresetId(null);
-        setPendingBrands([initSku.brand]);
-        setPendingSkuId(initSku.id);
-        setPendingBasePrice(initSku.shelfPrice);
-        setPendingPrice(initPrice);
-        setPendingChangeType('price');
-        setPendingBasePackSize(packLbl);
-        setPendingSimPackSize(packLbl);
-
-        runPriceSimulation(filters, initSku.id, initPrice).then((res) => {
-          if (!cancelled) {
-            setSimResult(res);
-            setAppliedFilters(filters);
-            setIsSimulating(false);
-          }
-        });
-      }
+      runPresetSimulation(filters, activePreset, groupForRun).then((res) => {
+        if (!cancelled) {
+          setSimResult(res);
+          setAppliedFilters(filters);
+          setIsSimulating(false);
+        }
+      });
     });
 
     return () => {
       cancelled = true;
     };
-  }, [filters, selectedPresetId, selectedSkuId, targetPrice, selectedBrands]);
+  }, [filters, selectedPresetId, selectedSkuId, targetPrice, selectedBrandGroup]);
 
-  if (!pendingSku || !simResult) {
+  if (!simResult) {
     return (
       <div className="max-w-[1360px] mx-auto px-6 py-8">
         <div className="bg-white border border-gray-200 rounded-xl p-8 text-center text-sm text-gray-500">
@@ -182,123 +121,48 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     );
   }
 
-  const fixedPendingPrice = pendingPresetId
-    ? pendingPrice
-    : snapToTestedPrice(pendingSku, pendingPrice);
-
-  const sameBrandsAsResult =
-    simResult.selectedBrands &&
-    simResult.selectedBrands.length === pendingBrands.length &&
-    pendingBrands.every((b) => simResult.selectedBrands?.includes(b));
+  const sameGroupAsResult =
+    (simResult.brandGroup ?? 'ALL') === pendingBrandGroup;
 
   const hasUnrunChanges =
-    (pendingPresetId !== null
-      ? simResult.scenarioId !== pendingPresetId || !sameBrandsAsResult
-      : simResult.scenarioId !== undefined ||
-        simResult.sku.id !== pendingSku.id ||
-        simResult.newPrice !== fixedPendingPrice) ||
+    simResult.scenarioId !== pendingPresetId ||
+    !sameGroupAsResult ||
     appliedFilters.state !== filters.state ||
     appliedFilters.category !== filters.category ||
     appliedFilters.packType !== filters.packType;
 
-  // Stage manual single-SKU selection
-  const handleSkuChange = (newSkuId: string) => {
-    const sku = scopedSkus.find((s) => s.id === newSkuId);
-    if (!sku) return;
-    const fixedP = getFixedPriceForSku(sku);
-    const packLbl = inferPackSizeFromSku(sku);
-    setPendingPresetId(null);
-    setPendingBrands([sku.brand]);
-    setPendingSkuId(sku.id);
-    setPendingBasePrice(sku.shelfPrice);
-    setPendingPrice(fixedP);
-    setPendingChangeType('price');
-    setPendingBasePackSize(packLbl);
-    setPendingSimPackSize(packLbl);
-  };
-
-  // Stage a Quick Scenario preset (preserving single-brand selection where valid)
-  const handleStageQuickScenario = (qs: QuickScenarioPreset) => {
-    if (qs.presetId) {
-      const currentBrand = pendingBrands[0] ?? 'Coca-Cola';
-      const nextBrand =
-        qs.presetId === 'q4-740-to-600-tu-sprite' &&
-        currentBrand !== 'Thums Up' &&
-        currentBrand !== 'Sprite'
-          ? 'Thums Up'
-          : currentBrand;
-      const targetPack = qs.basePackSize === '2.25L' ? 'PET 2.25L' : 'PET 750.00ML';
-      const matchingSku = scopedSkus.find(
-        (s) => s.brand === nextBrand && s.pack === targetPack
-      );
-      setPendingPresetId(qs.presetId);
-      setPendingBrands([nextBrand]);
-      setPendingSkuId(matchingSku?.id ?? qs.skuId);
-      setPendingBasePrice(qs.basePrice ?? 35);
-      setPendingPrice(qs.targetPrice);
-      setPendingChangeType(qs.changeType ?? 'price');
-      setPendingBasePackSize(qs.basePackSize ?? '740ml');
-      setPendingSimPackSize(qs.simPackSize ?? '740ml');
-      return;
-    }
-  };
-
-  // Enabled Objective Toggle: switch between Change Price & Change Pack Size (values stay disabled/locked)
+  // Enabled Objective Toggle: switch between Change Price & Change Pack Size (values stay locked)
   const handleToggleObjective = (nextObjective: ChangeType) => {
-    const activeBrand = pendingBrands[0] ?? 'Coca-Cola';
     if (nextObjective === 'packSize') {
       const nextPreset: ScenarioPresetId =
-        pendingPresetId === 'q4-740-to-600-tu-sprite' &&
-        (activeBrand === 'Thums Up' || activeBrand === 'Sprite')
+        pendingBrandGroup === 'TS'
           ? 'q4-740-to-600-tu-sprite'
           : 'q3-740-to-600-all';
-      const matchingSku = scopedSkus.find(
-        (s) => s.brand === activeBrand && s.pack === 'PET 750.00ML'
-      );
       setPendingPresetId(nextPreset);
       setPendingChangeType('packSize');
       setPendingBasePrice(35);
       setPendingPrice(35);
       setPendingBasePackSize('740ml');
       setPendingSimPackSize('600ml');
-      setPendingSkuId(matchingSku?.id ?? 'coca-cola-750');
     } else {
       const useLarge = pendingBasePackSize === '2.25L';
       const nextPreset: ScenarioPresetId = useLarge
         ? 'q5-225l-price-up'
         : 'q2-740-price-up';
-      const matchingSku = scopedSkus.find(
-        (s) =>
-          s.brand === activeBrand &&
-          s.pack === (useLarge ? 'PET 2.25L' : 'PET 750.00ML')
-      );
       setPendingPresetId(nextPreset);
       setPendingChangeType('price');
       setPendingBasePrice(useLarge ? 90 : 35);
       setPendingPrice(useLarge ? 100 : 40);
       setPendingBasePackSize(useLarge ? '2.25L' : '740ml');
       setPendingSimPackSize(useLarge ? '2.25L' : '740ml');
-      setPendingSkuId(matchingSku?.id ?? (useLarge ? 'coca-cola-2l' : 'coca-cola-750'));
     }
   };
 
-  const handleSelectBrand = (brand: string) => {
-    setPendingBrands([brand]);
-    const targetPack =
-      pendingBasePackSize === '2.25L' ? 'PET 2.25L' : 'PET 750.00ML';
-    const matchingSku = scopedSkus.find(
-      (s) => s.brand === brand && s.pack === targetPack
-    );
-    if (matchingSku) {
-      setPendingSkuId(matchingSku.id);
-    }
-    if (!pendingPresetId) {
+  const handleSelectBrandGroup = (group: BrandGroup) => {
+    setPendingBrandGroup(group);
+    if (pendingChangeType === 'packSize') {
       setPendingPresetId(
-        pendingChangeType === 'packSize'
-          ? 'q3-740-to-600-all'
-          : pendingBasePackSize === '2.25L'
-            ? 'q5-225l-price-up'
-            : 'q2-740-price-up'
+        group === 'TS' ? 'q4-740-to-600-tu-sprite' : 'q3-740-to-600-all'
       );
     }
   };
@@ -306,29 +170,16 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
   // Execute simulation on Run Simulation click
   const handleRunSimulation = () => {
     setIsSimulating(true);
-    if (pendingPresetId) {
-      onSelectPreset(pendingPresetId);
-      onSelectBrands(pendingBrands);
-      onSelectSkuAndPrice(pendingSku.id, fixedPendingPrice);
-      runPresetSimulation(filters, pendingPresetId, pendingBrands).then(
-        (res) => {
-          setSimResult(res);
-          setAppliedFilters(filters);
-          setIsSimulating(false);
-        }
-      );
-    } else {
-      onSelectPreset(null);
-      onSelectBrands([pendingSku.brand]);
-      onSelectSkuAndPrice(pendingSku.id, fixedPendingPrice);
-      runPriceSimulation(filters, pendingSku.id, fixedPendingPrice).then(
-        (res) => {
-          setSimResult(res);
-          setAppliedFilters(filters);
-          setIsSimulating(false);
-        }
-      );
-    }
+    onSelectPreset(pendingPresetId);
+    onSelectBrandGroup(pendingBrandGroup);
+    runPresetSimulation(filters, pendingPresetId, pendingBrandGroup).then(
+      (res) => {
+        onSelectSkuAndPrice(res.sku.id, res.newPrice);
+        setSimResult(res);
+        setAppliedFilters(filters);
+        setIsSimulating(false);
+      }
+    );
   };
 
   const fmtSignPct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
@@ -336,9 +187,9 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
   const toneClass = (val: number) =>
     val > 0 ? 'text-[#15803D]' : val < 0 ? 'text-[#DC2626]' : 'text-[#6B7280]';
 
-  const isVolumeLoss = simResult.transactionDelta < 0;
+  const resultGroup: BrandGroup = simResult.brandGroup ?? 'ALL';
 
-  // Section 1: Exact 8 High-Level KPI cards
+  // Section 1: Exact 8 High-Level KPI cards (Base vs Simulated Scenario)
   const highLevelKpis = [
     {
       label: '1. Transactions',
@@ -406,103 +257,43 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     },
   ];
 
-  const selectableBrands =
-    pendingPresetId === 'q4-740-to-600-tu-sprite'
-      ? ['Thums Up', 'Sprite']
-      : ALL_BRANDS;
-  const activeBrand = pendingBrands[0] ?? 'Coca-Cola';
-
   return (
     <div className="max-w-[1360px] mx-auto px-6 py-5">
       <div className="flex flex-col lg:flex-row gap-5 items-start">
         {/* Left Control Rail */}
         <aside className="w-full lg:w-[300px] shrink-0 bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-4">
-          {/* Objective Banner */}
-          <div className="bg-[#FDF2F2] border border-[#F5D0D0] rounded-lg px-3 py-2 flex items-center gap-2 text-[11px] font-medium text-[#B91C1C]">
-            <Info className="w-3.5 h-3.5 shrink-0" />
-            <span>Price &amp; Pack Simulation · {filters.state}</span>
-          </div>
-
-          {/* Predefined Business Questions / Quick Scenarios */}
-          <div>
-            <div className="text-[11px] font-semibold text-gray-700 mb-1.5">
-              Business scenario presets
-            </div>
-            <div className="space-y-1.5">
-              {quickScenarios.map((qs) => {
-                const isActive = qs.presetId
-                  ? pendingPresetId === qs.presetId
-                  : !pendingPresetId &&
-                    pendingSku.id === qs.skuId &&
-                    fixedPendingPrice === qs.targetPrice;
-                return (
-                  <button
-                    key={qs.presetId ?? qs.label}
-                    type="button"
-                    onClick={() => handleStageQuickScenario(qs)}
-                    className={`w-full text-left px-3 py-2 rounded-lg border text-[11px] leading-snug transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#FDF2F2] border-[#F2B8B8] text-[#B91C1C] font-semibold'
-                        : 'bg-[#FAFAFB] hover:bg-gray-100 border-gray-200 text-gray-700'
-                    }`}
-                  >
-                    {qs.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Single-Brand Selector + Individual SKU */}
-          <div className="pt-2 border-t border-gray-100 space-y-2.5">
+          {/* Brand Grouping Selector (Strictly ALL, CFL, TS) */}
+          <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-gray-700">Select Brand</span>
-              <span className="text-[10px] text-gray-400">Single brand</span>
+              <span className="font-semibold text-gray-700">
+                Brand Grouping
+              </span>
+              <span className="text-[10px] text-gray-400">Granularity</span>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {selectableBrands.map((brand) => {
-                const active = activeBrand === brand;
+            <div className="grid grid-cols-3 gap-1.5">
+              {BRAND_GROUPS.map((group) => {
+                const active = pendingBrandGroup === group;
                 return (
                   <button
-                    key={brand}
+                    key={group}
                     type="button"
-                    onClick={() => handleSelectBrand(brand)}
-                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-medium border transition-colors cursor-pointer ${
+                    onClick={() => handleSelectBrandGroup(group)}
+                    className={`py-1.5 px-2 rounded-lg text-[11.5px] font-semibold border transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#E11923] text-white border-[#E11923] font-semibold'
-                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                        ? 'bg-[#E11923] text-white border-[#E11923] shadow-2xs'
+                        : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
                     }`}
                   >
-                    {brand}
+                    {group}
                   </button>
                 );
               })}
             </div>
 
-            <div>
-              <label
-                htmlFor="sku-select"
-                className="block text-[10.5px] font-medium text-gray-500 mb-1"
-              >
-                Or explore single SKU
-              </label>
-              <div className="relative">
-                <select
-                  id="sku-select"
-                  value={pendingSku.id}
-                  onChange={(e) => handleSkuChange(e.target.value)}
-                  className="w-full appearance-none bg-white border border-gray-300 rounded-lg px-3 py-1.5 pr-8 text-[11.5px] font-medium text-gray-900 focus:outline-none focus:border-[#E11923] cursor-pointer"
-                >
-                  {scopedSkus.map((sku) => (
-                    <option key={sku.id} value={sku.id}>
-                      {sku.name} (₹{sku.shelfPrice})
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-gray-500 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
-              </div>
-            </div>
+            <p className="text-[10px] text-gray-500 leading-snug">
+              {BRAND_GROUP_DESC[pendingBrandGroup]}
+            </p>
           </div>
 
           {/* Enabled Mutually Exclusive Objective Toggle: Change Price vs Change Pack Size */}
@@ -604,11 +395,11 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                 <input
                   type="text"
                   aria-label="Simulated shelf price"
-                  value={`₹${fixedPendingPrice}`}
+                  value={`₹${pendingPrice}`}
                   disabled
                   readOnly
                   className={`w-full border rounded-md px-2.5 py-1.5 text-[11.5px] font-semibold cursor-not-allowed tabular-nums ${
-                    pendingBasePrice !== fixedPendingPrice
+                    pendingBasePrice !== pendingPrice
                       ? 'bg-[#FDF2F2] border-[#F2B8B8] text-[#B91C1C]'
                       : 'bg-gray-100 border-gray-200 text-gray-600'
                   }`}
@@ -682,7 +473,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
           </div>
         </aside>
 
-        {/* Right Standardized 5-Section Output Canvas */}
+        {/* Right Standardized 4-Section Output Canvas */}
         <section
           className={`flex-1 min-w-0 w-full space-y-4 transition-opacity duration-150 ${
             isSimulating ? 'opacity-70' : 'opacity-100'
@@ -696,7 +487,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                   {simResult.scenarioTitle}
                 </h2>
                 <div className="text-[11px] text-gray-500 mt-0.5">
-                  {simResult.sku.state} · {simResult.brandScopeLabel} ·{' '}
+                  {simResult.sku.state} · {resultGroup} ({BRAND_GROUP_DESC[resultGroup]}) ·{' '}
                   {simResult.changeType === 'packSize'
                     ? `Pack Downsize (${simResult.basePackSizeLabel} → ${simResult.simPackSizeLabel} at ₹${simResult.newPrice})`
                     : `Price Change (₹${simResult.currentPrice} → ₹${simResult.newPrice}, ${simResult.priceChangePct > 0 ? '+' : ''}${simResult.priceChangePct}%)`}
@@ -708,19 +499,16 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                     ? 'Pack Size Simulation'
                     : 'Price Simulation'}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-200 font-medium">
-                  Per avg month · B / M / K
-                </span>
               </div>
             </div>
 
             <div className="pt-2 border-t border-gray-100 text-[11.5px] text-gray-700 leading-relaxed">
               <span className="font-bold text-[#111827]">
-                {simResult.brandScopeLabel} Summary:
+                {resultGroup} ({BRAND_GROUP_DESC[resultGroup]}) Summary:
               </span>{' '}
               {simResult.changeType === 'packSize'
-                ? `Downsizing ${simResult.brandScopeLabel} from ${simResult.basePackSizeLabel} to ${simResult.simPackSizeLabel} at ₹${simResult.newPrice}`
-                : `Moving ${simResult.brandScopeLabel} ${simResult.basePackSizeLabel} from ₹${simResult.currentPrice} to ₹${simResult.newPrice}`}{' '}
+                ? `Downsizing ${resultGroup} from ${simResult.basePackSizeLabel} to ${simResult.simPackSizeLabel} at ₹${simResult.newPrice}`
+                : `Moving ${resultGroup} ${simResult.basePackSizeLabel} from ₹${simResult.currentPrice} to ₹${simResult.newPrice}`}{' '}
               in {simResult.sku.state} shifts Transactions{' '}
               <span className={`font-semibold tabular-nums ${toneClass(simResult.transactionImpactPct)}`}>
                 {fmtSignPct(simResult.transactionImpactPct)} ({formatCompactNumber(simResult.transactionDelta, true)})
@@ -745,14 +533,14 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
             </div>
           </div>
 
-          {/* SECTION 1: HIGH-LEVEL KPI SUMMARY (Exact 8 KPIs) */}
+          {/* SECTION 1: BASE VS SIMULATED SCENARIO (KPI Tiles Only — All 8 KPIs) */}
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
-                1. High-Level KPI Summary
+                1. Base vs Simulated Scenario
               </h3>
               <span className="text-[10.5px] text-gray-400">
-                Simulated vs Base Scenario
+                Base ({simResult.basePackSizeLabel} @ ₹{simResult.currentPrice}) vs Simulated ({simResult.simPackSizeLabel} @ ₹{simResult.newPrice})
               </span>
             </div>
 
@@ -796,125 +584,15 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
             </div>
           </div>
 
-          {/* SECTION 2: BASE VS SIMULATED SCENARIO (Bar Chart ONLY — All 8 KPIs & Changes) */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
-            <div>
-              <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
-                2. Base vs Simulated Scenario
-              </h3>
-              <p className="text-[11px] text-gray-500 mt-0.5">
-                All 8 KPIs comparing Base ({simResult.basePackSizeLabel} @ ₹
-                {simResult.currentPrice}) vs Simulated ({simResult.simPackSizeLabel} @ ₹
-                {simResult.newPrice}) with % / pts and absolute changes
-              </p>
-            </div>
+          {/* SECTION 2: WHERE DOES THE EXTRA VOLUME COME FROM? */}
+          <VolumeMovementSection simResult={simResult} sectionNumber={2} />
 
-            <BaseVsSimulatedChart sim={simResult} />
-          </div>
-
-          {/* SECTION 3: WHERE DOES THE EXTRA VOLUME COME FROM? (No Waterfall Chart) */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3.5">
-            <div>
-              <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
-                3. {simResult.volumeSourceTitle}
-              </h3>
-              <p className="text-[11px] text-gray-500 mt-0.5">
-                {simResult.volumeSourceSubtitle}
-              </p>
-            </div>
-
-            <VolumeSourcingBarChart
-              sections={simResult.volumeSourcingSections}
-              isLoss={isVolumeLoss}
-            />
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2 border-t border-gray-100">
-              {simResult.volumeSourcingSections.map((sec) => {
-                const headerAccent =
-                  sec.tone === 'own'
-                    ? 'text-[#B91C1C]'
-                    : sec.tone === 'competitor'
-                      ? 'text-[#111827]'
-                      : 'text-gray-700';
-                const signPrefix =
-                  simResult.transactionDelta === 0
-                    ? ''
-                    : isVolumeLoss
-                      ? '-'
-                      : '+';
-
-                return (
-                  <div
-                    key={sec.key}
-                    className="bg-[#FAFAFB] border border-gray-200 rounded-lg overflow-hidden flex flex-col"
-                  >
-                    <div className="px-3 py-2 bg-white border-b border-gray-200 flex items-start justify-between gap-2">
-                      <div className={`text-[11px] font-bold ${headerAccent}`}>
-                        {sec.title}
-                      </div>
-                      <div className="text-right shrink-0 tabular-nums">
-                        <div className="text-[11.5px] font-bold text-[#111827]">
-                          {sec.pct}%
-                        </div>
-                        <div className="text-[9.5px] text-gray-500">
-                          {signPrefix}
-                          {formatCompactNumber(sec.transactions)} txns
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="overflow-x-auto flex-1">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b border-gray-200 bg-gray-50/80 text-[9.5px] font-medium text-gray-500">
-                            <th className="py-1.5 px-2.5">SKU / Segment</th>
-                            <th className="py-1.5 px-2 text-right">Share</th>
-                            <th className="py-1.5 px-2 text-right">Txns</th>
-                            <th className="py-1.5 px-2.5 text-right">Vol UC</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {sec.skus.map((item) => (
-                            <tr
-                              key={item.skuName}
-                              className="border-b last:border-b-0 border-gray-100 text-[10.5px]"
-                            >
-                              <td className="py-1.5 px-2.5">
-                                <div className="font-medium text-gray-800 leading-tight">
-                                  {item.skuName}
-                                </div>
-                                <div className="text-[9px] text-gray-400">
-                                  {item.packOrSegment}
-                                </div>
-                              </td>
-                              <td className="py-1.5 px-2 text-right font-semibold text-gray-800 tabular-nums">
-                                {item.pct}%
-                              </td>
-                              <td className="py-1.5 px-2 text-right text-gray-700 tabular-nums whitespace-nowrap">
-                                {signPrefix}
-                                {formatCompactNumber(item.transactions)}
-                              </td>
-                              <td className="py-1.5 px-2.5 text-right text-gray-700 tabular-nums whitespace-nowrap">
-                                {signPrefix}
-                                {formatCompactNumber(item.volumeUc)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* SECTION 4: VALUE CHAIN SUMMARY */}
+          {/* SECTION 3: VALUE CHAIN SUMMARY */}
           <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
-                  4. Value Chain Summary
+                  3. Value Chain Summary
                 </h3>
                 <p className="text-[11px] text-gray-500 mt-0.5">
                   Per-case economics and total CCI Operating Unit + Bottler + System GP comparison
@@ -1006,38 +684,11 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
             </div>
           </div>
 
-          {/* SECTION 5: SIMULATION INSIGHTS & RECOMMENDED ACTIONS */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-2xs space-y-3">
-            <h3 className="text-[12.5px] font-bold uppercase tracking-wide text-[#111827]">
-              5. Simulation Insights &amp; Recommended Actions
-            </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {simResult.insights.map((ins) => {
-                const badgeClass =
-                  ins.tone === 'positive'
-                    ? 'text-[#15803D] bg-[#ECFDF3] border-[#BBF7D0]'
-                    : ins.tone === 'negative'
-                      ? 'text-[#B91C1C] bg-[#FEE2E2] border-[#FECACA]'
-                      : 'text-[#111827] bg-gray-100 border-gray-200';
-                return (
-                  <div
-                    key={ins.category}
-                    className="bg-[#FAFAFB] border border-gray-200 rounded-lg p-3 space-y-1.5"
-                  >
-                    <span
-                      className={`inline-block px-2 py-0.5 rounded border text-[9.5px] font-bold tracking-wide ${badgeClass}`}
-                    >
-                      {ins.category}
-                    </span>
-                    <p className="text-[11.5px] text-gray-800 leading-snug">
-                      {ins.summary}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          {/* SECTION 4: BUSINESS SUMMARY & KEY INSIGHTS */}
+          <BusinessSummarySection
+            summary={simResult.businessSummary}
+            sectionNumber={4}
+          />
         </section>
       </div>
     </div>

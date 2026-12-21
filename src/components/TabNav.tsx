@@ -10,7 +10,6 @@ interface TabNavProps {
 const TABS: { id: TabId; number: number; label: string }[] = [
   { id: 'assistant', number: 1, label: 'RGM Assistant' },
   { id: 'simulator', number: 2, label: 'Price Simulator' },
-  { id: 'insights', number: 3, label: 'Data & Price Insights' },
 ];
 
 export const TabNav: React.FC<TabNavProps> = ({ activeTab, onSelectTab }) => {

@@ -5,7 +5,6 @@
 
 import { useEffect, useState } from 'react';
 import appConfigJson from './data/appConfig.json';
-import { DataInsightsView } from './components/DataInsightsView';
 import { FilterBar } from './components/FilterBar';
 import { PriceSimulatorView } from './components/PriceSimulatorView';
 import { RgmAssistantView } from './components/RgmAssistantView';
@@ -15,14 +14,14 @@ import { fetchAppBootstrap, filterSkus } from './services/mockApi';
 import { getDefaultScenarioPrice } from './services/simulationEngine';
 import {
   AppBootstrapConfig,
+  BrandGroup,
   ChatMessage,
   GlobalFilters,
   ScenarioPresetId,
-  SkuRecord,
   TabId,
 } from './types/rgm';
 
-const DEFAULT_BRAND = ['Coca-Cola'];
+const DEFAULT_BRAND_GROUP: BrandGroup = 'ALL';
 
 export default function App() {
   const [appConfig, setAppConfig] = useState<AppBootstrapConfig>(
@@ -39,8 +38,8 @@ export default function App() {
   const [simPresetId, setSimPresetId] = useState<ScenarioPresetId | null>(
     'q2-740-price-up'
   );
-  const [simSelectedBrands, setSimSelectedBrands] =
-    useState<string[]>(DEFAULT_BRAND);
+  const [simBrandGroup, setSimBrandGroup] =
+    useState<BrandGroup>(DEFAULT_BRAND_GROUP);
 
   // Lifted assistant state so conversations persist seamlessly across tab switches
   const [assistantObjectiveId, setAssistantObjectiveId] =
@@ -71,33 +70,24 @@ export default function App() {
     skuId: string,
     targetPrice: number,
     presetId?: ScenarioPresetId,
-    selectedBrands?: string[]
+    brandGroup?: BrandGroup
   ) => {
     const currentScoped = filterSkus(filters);
     if (!currentScoped.some((s) => s.id === skuId)) {
       setFilters((prev) => ({ ...prev, packType: 'All' }));
     }
-    setSimPresetId(presetId ?? null);
-    if (selectedBrands && selectedBrands.length > 0) {
-      setSimSelectedBrands([selectedBrands[0]]);
+    setSimPresetId(presetId ?? (skuId.includes('2l') ? 'q5-225l-price-up' : 'q2-740-price-up'));
+    if (brandGroup) {
+      setSimBrandGroup(brandGroup);
     } else if (presetId === 'q4-740-to-600-tu-sprite') {
-      setSimSelectedBrands(['Thums Up']);
+      setSimBrandGroup('TS');
     } else {
-      setSimSelectedBrands(DEFAULT_BRAND);
+      setSimBrandGroup(DEFAULT_BRAND_GROUP);
     }
     setSimSkuId(skuId);
     setSimTargetPrice(targetPrice);
     setActiveTab('simulator');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleOpenInsights = () => {
-    setActiveTab('insights');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleSelectSkuFromInsights = (sku: SkuRecord) => {
-    handleOpenSimulator(sku.id, getDefaultScenarioPrice(sku));
   };
 
   return (
@@ -119,7 +109,6 @@ export default function App() {
             messages={assistantMessages}
             onMessagesChange={setAssistantMessages}
             onOpenSimulator={handleOpenSimulator}
-            onOpenInsights={handleOpenInsights}
           />
         )}
 
@@ -129,20 +118,13 @@ export default function App() {
             selectedSkuId={simSkuId}
             targetPrice={simTargetPrice}
             selectedPresetId={simPresetId}
-            selectedBrands={simSelectedBrands}
+            selectedBrandGroup={simBrandGroup}
             onSelectPreset={setSimPresetId}
-            onSelectBrands={setSimSelectedBrands}
+            onSelectBrandGroup={setSimBrandGroup}
             onSelectSkuAndPrice={(skuId, price) => {
               setSimSkuId(skuId);
               setSimTargetPrice(price);
             }}
-          />
-        )}
-
-        {activeTab === 'insights' && (
-          <DataInsightsView
-            filters={filters}
-            onSelectSkuForSim={handleSelectSkuFromInsights}
           />
         )}
       </main>

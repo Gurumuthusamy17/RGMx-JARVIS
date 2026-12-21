@@ -5,6 +5,7 @@ import {
   fetchBusinessObjectives,
 } from '../services/mockApi';
 import {
+  BrandGroup,
   BusinessObjective,
   ChatMessage,
   GlobalFilters,
@@ -23,9 +24,8 @@ interface RgmAssistantViewProps {
     skuId: string,
     targetPrice: number,
     presetId?: ScenarioPresetId,
-    selectedBrands?: string[]
+    brandGroup?: BrandGroup
   ) => void;
-  onOpenInsights: () => void;
 }
 
 export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
@@ -35,7 +35,6 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
   messages,
   onMessagesChange,
   onOpenSimulator,
-  onOpenInsights,
 }) => {
   const [objectives, setObjectives] = useState<BusinessObjective[]>([]);
   const [inputValue, setInputValue] = useState('');
@@ -479,8 +478,8 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
                     <AgenticSimulationCard
                       filters={filters}
                       payload={msg.simulationCard}
-                      onOpenInSimulator={(skuId, targetPrice, presetId, brands) =>
-                        onOpenSimulator(skuId, targetPrice, presetId, brands)
+                      onOpenInSimulator={(skuId, targetPrice, presetId, brandGroup) =>
+                        onOpenSimulator(skuId, targetPrice, presetId, brandGroup)
                       }
                     />
                   )}
@@ -499,20 +498,10 @@ export const RgmAssistantView: React.FC<RgmAssistantViewProps> = ({
                                 f.openSimulator!.skuId,
                                 f.openSimulator!.targetPrice,
                                 f.openSimulator!.presetId,
-                                f.openSimulator!.selectedBrands
+                                f.openSimulator!.brandGroup
                               )
                             }
                             className="inline-flex items-center gap-1 bg-[#FDF2F2] hover:bg-[#FBE4E4] text-[#B91C1C] border border-[#F5C2C7] rounded-full px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer"
-                          >
-                            <span>{f.label}</span>
-                            <ArrowUpRight className="w-3 h-3" />
-                          </button>
-                        ) : f.openInsights ? (
-                          <button
-                            key={fIdx}
-                            type="button"
-                            onClick={onOpenInsights}
-                            className="inline-flex items-center gap-1 bg-gray-100 hover:bg-gray-200/80 text-gray-800 border border-gray-200 rounded-full px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer"
                           >
                             <span>{f.label}</span>
                             <ArrowUpRight className="w-3 h-3" />

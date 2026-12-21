@@ -3,12 +3,11 @@ import objectivesJson from '../data/objectives.json';
 import quickScenariosJson from '../data/quickScenarios.json';
 import {
   AppBootstrapConfig,
+  BrandGroup,
   BusinessObjective,
   CategoryFilter,
-  ChatComparisonChart,
   ChatMessage,
   GlobalFilters,
-  InsightsDatasetResponse,
   QuickScenarioPreset,
   RoleOfPackDashboardData,
   RoleOfPackSectionData,
@@ -77,28 +76,6 @@ export async function fetchSkus(filters: GlobalFilters): Promise<SkuRecord[]> {
   return filterSkus(filters);
 }
 
-export async function fetchInsightsData(
-  filters: GlobalFilters
-): Promise<InsightsDatasetResponse> {
-  await delay(140);
-  const skus = filterSkus(filters);
-  const readyForModelling = skus.filter((s) => s.status === 'Ready').length;
-  const priceLadder = [...skus].sort((a, b) => a.pricePerLitre - b.pricePerLitre);
-  const geoMeta = appConfig.geographyMeta[filters.state];
-
-  return {
-    state: filters.state,
-    category: filters.category,
-    packType: filters.packType,
-    skusInScope: skus.length,
-    readyForModelling,
-    salesHistoryMonths: 36,
-    surveyRespondents: geoMeta?.surveyRespondents ?? 620,
-    skus,
-    priceLadder,
-  };
-}
-
 export async function runPriceSimulation(
   filters: GlobalFilters,
   skuId: string,
@@ -122,14 +99,14 @@ export async function runPriceSimulation(
 export async function runPresetSimulation(
   filters: GlobalFilters,
   presetId: ScenarioPresetId,
-  selectedBrands?: string[]
+  brandGroup?: BrandGroup
 ): Promise<SimulationResult> {
   await delay(140);
   const stateSkus = SKU_CATALOG.filter((s) => s.state === filters.state);
   return computePresetScenario(
     stateSkus.length > 0 ? stateSkus : SKU_CATALOG,
     presetId,
-    selectedBrands
+    brandGroup
   );
 }
 
@@ -511,77 +488,6 @@ function buildSimulationTableRows(
   );
 }
 
-function buildSimulationChart(sim: SimulationResult): ChatComparisonChart {
-  const statusFor = (deltaPct: number, isVol = false) => ({
-    statusLabel: isVol
-      ? deltaPct < 0
-        ? 'Loses vol'
-        : deltaPct > 0
-          ? 'Gains vol'
-          : 'Flat'
-      : deltaPct > 0
-        ? 'Grows'
-        : deltaPct < 0
-          ? 'Declines'
-          : 'Flat',
-    statusTone: toneOf(deltaPct),
-  });
-
-  return {
-    title: `Base (₹${sim.currentPrice}) vs Simulated (₹${sim.newPrice}) — ${sim.sku.name}`,
-    subtitle: `${sim.sku.state} · per average month · values in B / M / K`,
-    baseLegend: `Base (₹${sim.currentPrice})`,
-    simLegend: `Simulated (₹${sim.newPrice})`,
-    items: [
-      {
-        label: 'Volume UC',
-        baseValue: sim.baseVolumeUc,
-        simValue: sim.simVolumeUc,
-        baseLabel: formatCompactNumber(sim.baseVolumeUc),
-        simLabel: formatCompactNumber(sim.simVolumeUc),
-        deltaPct: sim.volumeUcImpactPct,
-        ...statusFor(sim.volumeUcImpactPct, true),
-      },
-      {
-        label: 'GSV',
-        baseValue: sim.baseGsvInr,
-        simValue: sim.simGsvInr,
-        baseLabel: formatCompactCurrency(sim.baseGsvInr),
-        simLabel: formatCompactCurrency(sim.simGsvInr),
-        deltaPct: sim.gsvImpactPct,
-        ...statusFor(sim.gsvImpactPct),
-      },
-      {
-        label: 'NSV',
-        baseValue: sim.baseNsvInr,
-        simValue: sim.simNsvInr,
-        baseLabel: formatCompactCurrency(sim.baseNsvInr),
-        simLabel: formatCompactCurrency(sim.simNsvInr),
-        deltaPct: sim.nsvImpactPct,
-        ...statusFor(sim.nsvImpactPct),
-      },
-      {
-        label: 'Bottler GP',
-        baseValue: sim.baseBottlerGpInr,
-        simValue: sim.simBottlerGpInr,
-        baseLabel: formatCompactCurrency(sim.baseBottlerGpInr),
-        simLabel: formatCompactCurrency(sim.simBottlerGpInr),
-        deltaPct: sim.bottlerGpImpactPct,
-        ...statusFor(sim.bottlerGpImpactPct),
-      },
-      {
-        label: 'System GP',
-        baseValue: sim.baseSystemGpInr,
-        simValue: sim.simSystemGpInr,
-        baseLabel: formatCompactCurrency(sim.baseSystemGpInr),
-        simLabel: formatCompactCurrency(sim.simSystemGpInr),
-        deltaPct: sim.systemGpImpactPct,
-        ...statusFor(sim.systemGpImpactPct),
-      },
-    ],
-  };
-}
-
 function buildTelanganaRoleOfPackDashboard(
   defaultPackTab: '740ml' | '2.25l' = '740ml'
 ): RoleOfPackDashboardData {
@@ -600,27 +506,23 @@ function buildTelanganaRoleOfPackDashboard(
     gpPerPcDisplay: 'INR 151',
     hhpPenetrationTitle: 'Stable despite pack price changes',
     hhpPenetrationPeriods: [
-      { periodLabel: "MAT Aug'22", priceTag: '750 at 40', valuePct: 14 },
       { periodLabel: "MAT Aug'23", priceTag: '750 at 40', valuePct: 14 },
       { periodLabel: "MAT Aug'24", priceTag: '600 at 40', valuePct: 15 },
       { periodLabel: "MAT Aug'25", priceTag: '740 at 40', valuePct: 15 },
     ],
-    hhpFrequencyTitle: 'Telangana HH purchase frequency rising (2.5 → 3.3)',
+    hhpFrequencyTitle: 'Telangana HH purchase frequency rising (2.4 → 3.3)',
     hhpFrequencyClusters: [
-      { region: 'Telangana', values: [2.5, 2.4, 3.0, 3.3] },
+      { region: 'Telangana', values: [2.4, 3.0, 3.3] },
     ],
-    primaryTxnHeadline: "Telangana YTD Nov'25 Pack txn growth @ -2.5%",
+    primaryTxnHeadline: '',
     primaryTxnSeriesLabel: 'Change to 740ml',
     primaryTxnMonthly: [-9, 5, 7, -10, -10, -14, 13, 13, -3, 3, -8],
     primaryMatMonthly: [-3, -3, -2, -4, -6, -7, -5, -4, -3, -2, -3],
-    secondaryBillingHeadline:
-      'Telangana: 25% (~150K) of billed outlets lost in last 2 years',
+    secondaryBillingHeadline: '',
     secondaryBilling2023: [338, 409, 492, 480, 487, 535, 461, 416, 455, 396, 364],
     secondaryBilling2024: [252, 318, 389, 385, 394, 418, 336, 322, 349, 304, 281],
     secondaryBilling2025: [197, 247, 307, 323, 333, 311, 252, 246, 278, 250, 229],
     marketShareBanner: 'Telangana share loss: 94.7% (YTD\'24) to 91.3% (YTD\'25)',
-    marketShareFootnote:
-      '*In Telangana, PCI 750ml at INR 40 mix is shifting towards 400ml at INR 20',
     marketShareRows: [
       {
         state: 'Telangana (TLG)',
@@ -630,12 +532,9 @@ function buildTelanganaRoleOfPackDashboard(
         ytd24Tone: 'positive',
         ytd25ValMs: '91.3%',
         ytd25Tone: 'negative',
-        pciConfig: '400@20*',
-        campaConfig: '500@20',
       },
     ],
-    distributionBanner:
-      'Telangana: Value competition scaling INR 20, CCI drops WD (-4.1)',
+    distributionBanner: 'Telangana: CCI drops WD (-4.1)',
     distributionRows: [
       {
         state: 'Telangana (TLG)',
@@ -649,6 +548,36 @@ function buildTelanganaRoleOfPackDashboard(
         compNdVal: 7.4,
         compWdDelta: '12.2',
         compWdVal: 12.2,
+      },
+    ],
+    insightsSummary: [
+      {
+        title: '1. Household Penetration',
+        highlights: ["Aug'23 14%", "Aug'25 15%", '+1 pt'],
+        detail:
+          "Held stable at 15% (+1 pt vs MAT Aug'23) despite pack transitions across 750ml, 600ml, and 740ml at ₹40.",
+        tone: 'positive',
+      },
+      {
+        title: '2. Purchase Frequency',
+        highlights: ["Aug'23 2.4x", "Aug'25 3.3x", '+0.9 trips'],
+        detail:
+          "Increased steadily from 2.4x (Aug'23) to 3.3x (Aug'25), confirming resilient repeat buying among retained households.",
+        tone: 'positive',
+      },
+      {
+        title: '3. Secondary Outlets & Primary Txns',
+        highlights: ["Jun'23 535K", "Jun'25 311K", "YTD'25 Txns -2.5%"],
+        detail:
+          "Secondary billed outlets contracted from 2023 to 2025 (Jun peak 535K → 311K), alongside a -2.5% YTD Nov'25 primary txn decline.",
+        tone: 'negative',
+      },
+      {
+        title: '4. Share & Competitive Distribution',
+        highlights: ["YTD'24 94.7%", "YTD'25 91.3%", 'CCI WD -4.1', 'Campa WD +12.2'],
+        detail:
+          "Telangana value share shifted from 94.7% (YTD'24) to 91.3% (YTD'25) as CCI WD dropped -4.1 while Campa expanded +12.2 WD.",
+        tone: 'negative',
       },
     ],
   };
@@ -668,21 +597,19 @@ function buildTelanganaRoleOfPackDashboard(
     gpPerPcDisplay: 'INR 145',
     hhpPenetrationTitle: 'Stable across price ranges',
     hhpPenetrationPeriods: [
-      { periodLabel: "MAT Aug'22", priceTag: '2.25 at 99', valuePct: 14 },
       { periodLabel: "MAT Aug'23", priceTag: '2.25 at 99', valuePct: 17 },
       { periodLabel: "MAT Aug'24", priceTag: '2.25 at 100', valuePct: 18 },
       { periodLabel: "MAT Aug'25", priceTag: '2.25 at 100', valuePct: 17 },
     ],
-    hhpFrequencyTitle: 'Telangana HH purchase frequency growing (3.0 → 3.9)',
+    hhpFrequencyTitle: 'Telangana HH purchase frequency growing (3.4 → 3.9)',
     hhpFrequencyClusters: [
-      { region: 'Telangana', values: [3.0, 3.4, 3.6, 3.9] },
+      { region: 'Telangana', values: [3.4, 3.6, 3.9] },
     ],
-    primaryTxnHeadline: "Telangana YTD Nov'25 Pack txn growth @ -3.0%",
+    primaryTxnHeadline: '',
     primaryTxnSeriesLabel: 'Party',
     primaryTxnMonthly: [-25, 29, 18, 1, 0, -15, 7, 4, -6, -18, -20],
     primaryMatMonthly: [9, 10, 11, 7, 4, 2, 3, 3, 2, -1, -2],
-    secondaryBillingHeadline:
-      'Telangana: ~100K billed outlets dropped in last 2 years',
+    secondaryBillingHeadline: '',
     secondaryBilling2023: [288, 324, 389, 383, 398, 440, 350, 324, 357, 312, 279],
     secondaryBilling2024: [226, 268, 329, 324, 336, 348, 271, 258, 304, 259, 236],
     secondaryBilling2025: [179, 228, 290, 279, 291, 268, 210, 213, 275, 222, 205],
@@ -696,8 +623,6 @@ function buildTelanganaRoleOfPackDashboard(
         ytd24Tone: 'positive',
         ytd25ValMs: '99.1%',
         ytd25Tone: 'positive',
-        pciConfig: '2.25L@100',
-        campaConfig: '2L@80',
       },
     ],
     distributionBanner:
@@ -717,6 +642,36 @@ function buildTelanganaRoleOfPackDashboard(
         compWdVal: 0.8,
       },
     ],
+    insightsSummary: [
+      {
+        title: '1. Household Penetration',
+        highlights: ["Aug'23 17%", "Aug'25 17%", '0 pt'],
+        detail:
+          "Held steady at 17% from MAT Aug'23 to MAT Aug'25, sustaining household reach across the ₹99 → ₹100 price transition.",
+        tone: 'positive',
+      },
+      {
+        title: '2. Purchase Frequency',
+        highlights: ["Aug'23 3.4x", "Aug'25 3.9x", '+0.5 trips'],
+        detail:
+          "Grew steadily from 3.4x (Aug'23) to 3.9x (Aug'25), reinforcing strong at-home sharing and repeat stock-up behavior.",
+        tone: 'positive',
+      },
+      {
+        title: '3. Secondary Outlets & Primary Txns',
+        highlights: ["Jun'23 440K", "Jun'25 268K", "YTD'25 Txns -3.0%"],
+        detail:
+          "Secondary billed outlets contracted from 2023 to 2025 (Jun peak 440K → 268K), contributing to -3.0% YTD Nov'25 primary txn decline.",
+        tone: 'negative',
+      },
+      {
+        title: '4. Share & Competitive Distribution',
+        highlights: ["YTD'23 98.0%", "YTD'25 99.1%", 'CCI WD -3.5', 'Campa WD +0.8'],
+        detail:
+          "Value share strengthened consistently from 98.0% (YTD'23) to 99.1% (YTD'25) despite a -3.5 CCI WD loss and +0.8 Campa WD gain.",
+        tone: 'positive',
+      },
+    ],
   };
 
   return {
@@ -725,10 +680,10 @@ function buildTelanganaRoleOfPackDashboard(
     executiveSummaryBullets: [
       'In Telangana, 740ml at INR 40 serves as the upsize on-the-go & solus at-home engine (64.9% txn share, -4.6%; 75M UC; 29.6% GP%, INR 151 GP/PC).',
       'In Telangana, 2.25L at INR 100 anchors at-home sharing (72.5% txn share, +0.9%; 134M UC; 30.5% GP%, INR 145 GP/PC).',
-      "Telangana HHP penetration held steady at 15% (740ml) and 17% (2.25L) through MAT Aug'25, while purchase frequency climbed to 3.3x and 3.9x.",
-      "Telangana primary transactions dipped YTD Nov'25 (-2.5% on 740ml; -3.0% on 2.25L) alongside ~150K and ~100K billed outlet losses over 2 years.",
-      'In Telangana, 740ml value share dropped from 94.7% to 91.3% as CCI WD fell -4.1 pts and Campa (500@20) expanded +12.2 pts WD.',
-      '2.25L strengthened Telangana value share to 99.1% (+0.4 pts YoY) despite a -3.5 pt CCI WD dip, with selective pressure from Campa 2L@80.',
+      "From MAT Aug'23 to MAT Aug'25, Telangana HHP penetration held steady at 15% (740ml) and 17% (2.25L), while frequency climbed to 3.3x and 3.9x.",
+      "Telangana primary transactions dipped YTD Nov'25 (-2.5% on 740ml; -3.0% on 2.25L) alongside secondary outlet contraction from 2023 to 2025.",
+      'In Telangana, 740ml value share dropped from 94.7% to 91.3% as CCI WD fell -4.1 pts and Campa expanded +12.2 pts WD.',
+      '2.25L strengthened Telangana value share to 99.1% (+0.4 pts YoY) despite a -3.5 pt CCI WD dip.',
     ],
   };
 }
@@ -816,7 +771,7 @@ export async function askJarvisAssistant(
             `${formatCompactNumber(Math.round((absUc * targetSku.switching.ownSkusPct) / 100))} UC`,
           ],
           [
-            'Recruitment into Category/Exit from Category',
+            'Others',
             `${targetSku.switching.leavesCategoryPct}%`,
             formatCompactNumber(Math.round((absTxns * targetSku.switching.leavesCategoryPct) / 100)),
             `${formatCompactNumber(Math.round((absUc * targetSku.switching.leavesCategoryPct) / 100))} UC`,
@@ -827,10 +782,6 @@ export async function askJarvisAssistant(
         {
           label: `Open ${targetSku.name} ₹${sim.currentPrice} → ₹${sim.newPrice} in Price Simulator`,
           openSimulator: { skuId: targetSku.id, targetPrice: sim.newPrice },
-        },
-        {
-          label: 'View switching matrix in Data & Price Insights',
-          openInsights: true,
         },
       ],
     };
@@ -858,7 +809,6 @@ export async function askJarvisAssistant(
       text: `Taking ${sprite2l.name} from ₹${sprite2l.shelfPrice} to ₹95 (+${sim.priceChangePct.toFixed(1)}% price) in ${effectiveFilters.state} loses ${volLostPct}% monthly volume (${formatCompactNumber(sim.transactionDelta, true)} transactions / ${formatCompactNumber(sim.volumeUcDelta, true)} UC / ${formatCompactNumber(sim.volumePcDelta, true)} PC). GSV and NSV ${nsvGrows ? `grow by +${sim.nsvImpactPct.toFixed(1)}% (+${formatCompactCurrency(sim.nsvDeltaInr)})` : `dip by ${Math.abs(sim.nsvImpactPct).toFixed(1)}% (${formatCompactCurrency(sim.nsvDeltaInr, true)}, ${formatCompactCurrency(sim.baseNsvInr)} → ${formatCompactCurrency(sim.simNsvInr)}) because volume falls faster than the price increase`}. Bottler GP ${bottlerGpGrows ? `grows +${sim.bottlerGpImpactPct.toFixed(1)}% (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)}, Bottler GM% ${fmtSignPts(sim.bottlerGmImpactPts)})` : `moves ${fmtSignPct(sim.bottlerGpImpactPct)}`} and System GP ${systemGpGrows ? `grows +${sim.systemGpImpactPct.toFixed(1)}% (${formatCompactCurrency(sim.systemGpDeltaInr, true)}, System GM% ${fmtSignPts(sim.systemGmImpactPts)})` : `moves ${fmtSignPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)})`}.`,
       metaLine: `${effectiveFilters.state} · ${sprite2l.name} · Conjoint + sales history model (${sim.confidence} confidence)`,
       highlights: buildSimulationKpiHighlights(sim),
-      chart: buildSimulationChart(sim),
       table: {
         headers: [
           'Metric (per avg month)',
@@ -881,10 +831,6 @@ export async function askJarvisAssistant(
         {
           label: `Where does the lost ${sprite2l.name} volume go?`,
           query: `Where does the lost ${sprite2l.name} volume go at ₹95 in ${effectiveFilters.state}?`,
-        },
-        {
-          label: 'View SKU curve & readiness in Data & Price Insights',
-          openInsights: true,
         },
       ],
     };
@@ -926,7 +872,6 @@ export async function askJarvisAssistant(
       text: `Moving ${targetSku.name} from ₹${sim.currentPrice} to ₹${sim.newPrice} (${sim.priceChangePct > 0 ? '+' : ''}${sim.priceChangePct}% price ${direction}) in ${effectiveFilters.state} shifts monthly volume by ${fmtSignPct(sim.volumeUcImpactPct)} (${formatCompactNumber(sim.transactionDelta, true)} txns / ${formatCompactNumber(sim.volumeUcDelta, true)} UC / ${formatCompactNumber(sim.volumePcDelta, true)} PC). GSV moves ${fmtSignPct(sim.gsvImpactPct)} (${formatCompactCurrency(sim.gsvDeltaInr, true)}) and NSV moves ${fmtSignPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)}), while Bottler GP moves ${fmtSignPct(sim.bottlerGpImpactPct)} (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)}, GM ${fmtSignPts(sim.bottlerGmImpactPts)}) and System GP moves ${fmtSignPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)}, GM ${fmtSignPts(sim.systemGmImpactPts)}).`,
       metaLine: `${effectiveFilters.state} · ${targetSku.name} · Base ${formatCompactNumber(sim.baseVolumeUc)} UC → Sim ${formatCompactNumber(sim.simVolumeUc)} UC`,
       highlights: buildSimulationKpiHighlights(sim),
-      chart: buildSimulationChart(sim),
       table: {
         headers: [
           'Metric (per avg month)',
@@ -944,10 +889,6 @@ export async function askJarvisAssistant(
         {
           label: `Test GP-best price (₹${sim.gpBestPrice}) for ${targetSku.name}`,
           query: `What happens if ${targetSku.name} goes to ₹${sim.gpBestPrice}?`,
-        },
-        {
-          label: 'View SKU readiness & sensitivity',
-          openInsights: true,
         },
       ],
     };
@@ -996,10 +937,6 @@ export async function askJarvisAssistant(
           openSimulator: { skuId: top3[0].id, targetPrice: top3[0].nsvBestPrice },
         },
         {
-          label: 'View all SKUs in Data & Price Insights',
-          openInsights: true,
-        },
-        {
           label: 'Check HHP penetration & Nielsen share',
           query: `How is our sparkling portfolio doing with shoppers (HHP) and in stores (Nielsen) in ${filters.state}?`,
         },
@@ -1025,27 +962,26 @@ export async function askJarvisAssistant(
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `Telangana Sparkling Pack Performance (HHP & Nielsen) — switch between OTG (740ml at INR 40) and Party (2.25L at INR 100) below.`,
-      metaLine:
-        'Telangana · Sparkling Portfolio · Kantar HHP, NSR 2.0, KOINE & Nielsen',
+      text: `Telangana Sparkling Pack Performance — switch between OTG (740ml at INR 40) and Party (2.25L at INR 100) below.`,
+      metaLine: 'Telangana · Sparkling Portfolio',
       roleOfPackDashboard: dashboard,
       followUps: [
         {
-          label: 'Simulate Q2: 740ml ₹35 → ₹40 (Coca-Cola)',
+          label: 'Simulate Q2: 740ml ₹35 → ₹40 (ALL)',
           openSimulator: {
             skuId: 'coca-cola-750',
             targetPrice: 40,
             presetId: 'q2-740-price-up',
-            selectedBrands: ['Coca-Cola'],
+            brandGroup: 'ALL',
           },
         },
         {
-          label: 'Simulate Q5: 2.25L ₹90 → ₹100 (Sprite)',
+          label: 'Simulate Q5: 2.25L ₹90 → ₹100 (ALL)',
           openSimulator: {
-            skuId: 'sprite-2l',
+            skuId: 'coca-cola-2l',
             targetPrice: 100,
             presetId: 'q5-225l-price-up',
-            selectedBrands: ['Sprite'],
+            brandGroup: 'ALL',
           },
         },
       ],
@@ -1070,29 +1006,24 @@ export async function askJarvisAssistant(
               : undefined;
 
   if (detectedPresetId) {
-    const availableBrands =
-      detectedPresetId === 'q4-740-to-600-tu-sprite'
-        ? ['Thums Up', 'Sprite']
-        : ['Coca-Cola', 'Limca', 'Sprite', 'Thums Up', 'Fanta'];
-    const defaultBrands =
-      detectedPresetId === 'q4-740-to-600-tu-sprite'
-        ? ['Thums Up']
-        : ['Coca-Cola'];
+    const availableBrandGroups: BrandGroup[] = ['ALL', 'CFL', 'TS'];
+    const defaultBrandGroup: BrandGroup =
+      detectedPresetId === 'q4-740-to-600-tu-sprite' ? 'TS' : 'ALL';
     const sim = await runPresetSimulation(
       effectiveFilters,
       detectedPresetId,
-      defaultBrands
+      defaultBrandGroup
     );
     return {
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `${sim.changeType === 'packSize' ? 'Pack size change' : 'Price change'} simulation in ${effectiveFilters.state}. Select a brand on the top bar below to inspect its brand summary, KPIs, volume sourcing, and value chain.`,
-      metaLine: `${effectiveFilters.state} · Single-Brand Simulation View`,
+      text: `${sim.changeType === 'packSize' ? 'Pack size change' : 'Price change'} simulation in ${effectiveFilters.state}. Select a Brand Grouping (ALL, CFL, TS) below to inspect the scenario summary, KPI tiles, volume sourcing, and value chain.`,
+      metaLine: `${effectiveFilters.state} · Brand Grouping Granularity (ALL / CFL / TS)`,
       simulationCard: {
         presetId: detectedPresetId,
-        availableBrands,
-        defaultBrands,
+        availableBrandGroups,
+        defaultBrandGroup,
         initialResult: sim,
       },
       followUps: [
@@ -1102,7 +1033,7 @@ export async function askJarvisAssistant(
             skuId: sim.sku.id,
             targetPrice: sim.newPrice,
             presetId: detectedPresetId,
-            selectedBrands: defaultBrands,
+            brandGroup: defaultBrandGroup,
           },
         },
       ],
@@ -1174,10 +1105,6 @@ export async function askJarvisAssistant(
           label: 'Simulate Thums Up PET 750.00ML ₹40 → ₹35',
           openSimulator: { skuId: 'thums-up-750', targetPrice: 35 },
         },
-        {
-          label: 'Open Data & Price Insights',
-          openInsights: true,
-        },
       ],
     };
   }
@@ -1242,10 +1169,6 @@ export async function askJarvisAssistant(
             targetPrice: gpUpside.gpBestPrice,
           },
         },
-        {
-          label: 'View Price Ladder in Data & Price Insights',
-          openInsights: true,
-        },
       ],
     };
   }
@@ -1275,10 +1198,6 @@ export async function askJarvisAssistant(
           skuId: defaultSku.id,
           targetPrice: defaultSku.gpBestPrice,
         },
-      },
-      {
-        label: 'View SKU readiness in Data & Price Insights',
-        openInsights: true,
       },
     ],
   };

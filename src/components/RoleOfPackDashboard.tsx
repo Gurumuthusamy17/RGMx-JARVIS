@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import {
   RoleOfPackDashboardData,
   RoleOfPackSectionData,
@@ -36,8 +37,8 @@ const MONTHS_UPPER = [
   'NOV',
 ];
 
-const MAT_COLORS = ['#E11923', '#EA580C', '#4ADE80', '#67E8F9'];
-const MAT_LABELS = ["MAT Aug'22", "MAT Aug'23", "MAT Aug'24", "MAT Aug'25"];
+const MAT_COLORS = ['#EA580C', '#4ADE80', '#67E8F9'];
+const MAT_LABELS = ["MAT Aug'23", "MAT Aug'24", "MAT Aug'25"];
 
 const PrimaryTxnLineChart: React.FC<{
   values: number[];
@@ -363,7 +364,7 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
       ?.valuePct ?? 0;
   const penDelta = penLast - penFirst;
 
-  const freqVals = section.hhpFrequencyClusters[0]?.values ?? [0, 0, 0, 0];
+  const freqVals = section.hhpFrequencyClusters[0]?.values ?? [0, 0, 0];
   const freqDelta = Number((freqVals[freqVals.length - 1] - freqVals[0]).toFixed(1));
 
   const maxPen = Math.max(
@@ -386,7 +387,7 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
             </h3>
           </div>
           <span className="text-[11px] text-gray-500 font-medium">
-            Telangana · HHP + Nielsen
+            Telangana · Pack Performance
           </span>
         </div>
 
@@ -472,12 +473,12 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
               }`}
             >
               {penDelta >= 0 ? '+' : ''}
-              {penDelta} pt vs Aug&apos;22
+              {penDelta} pt vs Aug&apos;23
             </span>
           </div>
 
-          <div className="w-full max-w-[360px] mx-auto">
-            <div className="grid grid-cols-4 gap-4 items-end h-[112px] border-b border-gray-200 pb-0.5 px-2">
+          <div className="w-full max-w-[300px] mx-auto">
+            <div className="grid grid-cols-3 gap-5 items-end h-[112px] border-b border-gray-200 pb-0.5 px-2">
               {section.hhpPenetrationPeriods.map((p, idx) => {
                 const barH = Math.max(20, Math.round((p.valuePct / maxPen) * 84));
                 return (
@@ -499,7 +500,7 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
                 );
               })}
             </div>
-            <div className="grid grid-cols-4 gap-4 text-center pt-1.5 px-2">
+            <div className="grid grid-cols-3 gap-5 text-center pt-1.5 px-2">
               {section.hhpPenetrationPeriods.map((p) => (
                 <div key={`pen-lbl-${p.periodLabel}`}>
                   <div className="text-[9.5px] font-semibold text-gray-800">
@@ -533,12 +534,12 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
               }`}
             >
               {freqDelta >= 0 ? '+' : ''}
-              {freqDelta.toFixed(1)} trips vs Aug&apos;22
+              {freqDelta.toFixed(1)} trips vs Aug&apos;23
             </span>
           </div>
 
-          <div className="w-full max-w-[360px] mx-auto">
-            <div className="grid grid-cols-4 gap-4 items-end h-[112px] border-b border-gray-200 pb-0.5 px-2">
+          <div className="w-full max-w-[300px] mx-auto">
+            <div className="grid grid-cols-3 gap-5 items-end h-[112px] border-b border-gray-200 pb-0.5 px-2">
               {freqVals.map((val, vIdx) => {
                 const barH = Math.max(20, Math.round((val / maxFreq) * 84));
                 return (
@@ -560,7 +561,7 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
                 );
               })}
             </div>
-            <div className="grid grid-cols-4 gap-4 text-center pt-1.5 px-2">
+            <div className="grid grid-cols-3 gap-5 text-center pt-1.5 px-2">
               {MAT_LABELS.map((lbl) => (
                 <div key={`freq-mat-${lbl}`}>
                   <div className="text-[9.5px] font-semibold text-gray-800">
@@ -583,15 +584,12 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
             D. Performance Trends (Sales, Share &amp; Competitive Distribution)
           </h4>
           <span className="text-[10.5px] text-gray-500">
-            NSR 2.0 · KOINE · Nielsen
+            Telangana Sparkling Portfolio
           </span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="space-y-2">
-            <div className="bg-[#4B5563] text-white rounded px-2.5 py-1 text-center text-[11px] font-semibold">
-              {section.primaryTxnHeadline}
-            </div>
             <PrimaryTxnLineChart
               values={section.primaryTxnMonthly}
               matValues={section.primaryMatMonthly}
@@ -600,9 +598,6 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
           </div>
 
           <div className="space-y-2 lg:border-l lg:border-gray-200 lg:pl-4">
-            <div className="bg-[#4B5563] text-white rounded px-2.5 py-1 text-center text-[11px] font-semibold">
-              {section.secondaryBillingHeadline}
-            </div>
             <SecondaryOutletLineChart
               series2023={section.secondaryBilling2023}
               series2024={section.secondaryBilling2024}
@@ -625,10 +620,6 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
                     <th className="py-1.5 px-2 font-semibold">YTD&apos;23 MS</th>
                     <th className="py-1.5 px-2 font-semibold">YTD&apos;24 MS</th>
                     <th className="py-1.5 px-2 font-semibold">YTD&apos;25 MS</th>
-                    <th className="py-1.5 px-2 font-semibold border-l border-white/25">
-                      PCI
-                    </th>
-                    <th className="py-1.5 px-2 font-semibold">Campa</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -662,22 +653,11 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
                       >
                         {row.ytd25ValMs}
                       </td>
-                      <td className="py-1.5 px-2 text-gray-700 border-l border-gray-200">
-                        {row.pciConfig}
-                      </td>
-                      <td className="py-1.5 px-2 text-gray-700">
-                        {row.campaConfig}
-                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            {section.marketShareFootnote && (
-              <div className="text-[9.5px] italic text-gray-500">
-                {section.marketShareFootnote}
-              </div>
-            )}
           </div>
 
           {/* Competitive Distribution */}
@@ -738,6 +718,73 @@ const PackSectionBlock: React.FC<{ section: RoleOfPackSectionData }> = ({
           </div>
         </div>
       </div>
+
+      {/* SECTION E: KEY PERFORMANCE INSIGHTS SUMMARY (aligned with Pack/Price simulation Business Summary style) */}
+      {section.insightsSummary && section.insightsSummary.length > 0 && (
+        <div className="bg-white border border-gray-200 rounded-lg p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-[11.5px] font-bold uppercase tracking-wide text-[#111827]">
+              Key Performance Insights ({section.packTypeLabel} · {section.sectionTitle})
+            </h4>
+            <span className="text-[10.5px] text-gray-500 font-medium">
+              Telangana · 2023–2025
+            </span>
+          </div>
+
+          <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg bg-[#FAFAFB]">
+            {section.insightsSummary.map((item) => {
+              const toneBadge =
+                item.tone === 'positive' ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-[#ECFDF3] text-[#15803D] border border-[#BBF7D0]">
+                    <ArrowUpRight className="w-2.5 h-2.5" />
+                    Positive
+                  </span>
+                ) : item.tone === 'negative' ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA]">
+                    <ArrowDownRight className="w-2.5 h-2.5" />
+                    Negative
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-semibold bg-gray-100 text-gray-700 border border-gray-200">
+                    <Minus className="w-2.5 h-2.5" />
+                    Neutral
+                  </span>
+                );
+
+              return (
+                <div
+                  key={item.title}
+                  className="px-3 py-2.5 flex flex-col gap-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold text-[#111827]">
+                        {item.title}
+                      </span>
+                      {item.highlights && item.highlights.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {item.highlights.map((metric) => (
+                            <span
+                              key={metric}
+                              className="px-1.5 py-0.5 rounded bg-white border border-gray-200 text-[9.5px] font-semibold text-gray-800 tabular-nums"
+                            >
+                              {metric}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    {toneBadge}
+                  </div>
+                  <p className="text-[11.5px] text-gray-700 leading-snug">
+                    {item.detail}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
