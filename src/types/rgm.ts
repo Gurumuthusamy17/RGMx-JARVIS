@@ -202,6 +202,256 @@ export interface VolumeSourcingSection {
   skus: VolumeSourcingSkuItem[];
 }
 
+export type CanonicalBrandId =
+  | 'COCA_COLA'
+  | 'FANTA'
+  | 'LIMCA'
+  | 'THUMS_UP'
+  | 'SPRITE';
+
+export type AssumptionSourceStatus =
+  | 'REFERENCE_VALIDATED'
+  | 'DERIVED_PLACEHOLDER_PENDING_CBO';
+
+export type ScenarioTypeCode = 'PRICE_CHANGE' | 'PACK_SIZE_CHANGE';
+
+export interface SkuFinancialAssumptions {
+  skuId: string;
+  brandId: CanonicalBrandId;
+  brandGroup: Exclude<BrandGroup, 'ALL'>;
+  packSizeMl: number;
+  mrpPerBottle: number;
+  bottlesPerPhysicalCase: number;
+  packType: string;
+  geography: string;
+  period: string;
+
+  // Commercial value chain rates (stored strictly as decimals: 0.077 = 7.7%)
+  retailerMarginRate: number;
+  distributorMarginRate: number;
+  discountRate: number;
+  gstRate: number;
+
+  // Bottler cost components per PC (null if sub-component breakdown is not supplied)
+  rawMaterialCostPerPC: number | null;
+  packagingCostPerPC: number | null;
+  manufacturingOverheadsPerPC: number | null;
+  scmSavingsPerPC: number | null;
+  sourcingFreightCostPerPC: number | null;
+
+  concentrateCostPerPC: number | null;
+  rebatePerPC: number | null;
+  dfrPerPC: number | null;
+  concentrateSupportPerPC: number | null;
+  netConcentrateCostPerPC: number | null;
+
+  // Consolidated approved Bottler COGS per PC (used directly when present)
+  bottlerCogsPerPC: number | null;
+
+  // KO value chain parameters
+  su: number | null;
+  koCogsPerSU: number | null;
+  koCogsPerPC: number | null;
+  koNetRevenuePerPC: number | null;
+  koConcentrateRevenuePerPC: number | null;
+  koDfrPerPC: number | null;
+  coolerDepreciationPerPC: number;
+  inventoryProvisionPerPC: number;
+
+  // Traceability metadata
+  sourceId: string;
+  sourceStatus: AssumptionSourceStatus;
+  missingFields: string[];
+  notes: string;
+}
+
+export interface PerCaseFinancialMetrics {
+  mrpPerBottle: number;
+  bottlesPerPhysicalCase: number;
+  packSizeMl: number;
+  litresPerPC: number;
+
+  mrpPerPC: number;
+  retailerMarginPerPC: number;
+  distributorMarginPerPC: number;
+  gsvPerPC: number;
+  discountsPerPC: number;
+  gstPerPC: number;
+  nsvPerPC: number;
+  nsvPerBottle: number;
+  rmDisPctOfMrp: number | null;
+  rmDisPerBottle: number;
+
+  // Optional approved sub-line cost components (null when not provided by source)
+  concentrateCostPerPC: number | null;
+  concentrateSupportPerPC: number | null;
+  netConcentrateCostPerPC: number | null;
+  rawMaterialCostPerPC: number | null;
+  packagingCostPerPC: number | null;
+  manufacturingOverheadsPerPC: number | null;
+  scmSavingsPerPC: number | null;
+  sourcingFreightCostPerPC: number | null;
+
+  bottlerCogsPerPC: number;
+  bottlerCogsBasis: 'CONSOLIDATED_INPUT' | 'COMPONENT_SUM';
+  bottlerGPPerPC: number;
+  bottlerGPPerBottle: number;
+  bottlerGMPercent: number | null;
+
+  koCogsPerPC: number;
+  koCogsBasis: 'SU_FORMULA' | 'APPROVED_PER_PC';
+  koNetRevenuePerPC: number;
+  coolerDepreciationPerPC: number;
+  inventoryProvisionPerPC: number;
+  koGPPerPC: number;
+  koGMPercent: number | null;
+
+  systemGPPerPC: number;
+  systemGMPercent: number | null;
+}
+
+export interface SkuScenarioTotals {
+  transactions: number;
+  volumeUC: number;
+  volumePC: number;
+  gsv: number;
+  nsv: number;
+  bottlerCOGS: number;
+  bottlerGP: number;
+  koNetRevenue: number;
+  koCOGS: number;
+  coolerDepreciation: number;
+  inventoryProvision: number;
+  koGP: number;
+  systemGP: number;
+  perCase: PerCaseFinancialMetrics;
+}
+
+export interface MetricComparison {
+  base: number | null;
+  simulated: number | null;
+  absChange: number | null;
+  pctChange: number | null; // null when base is 0 or null (display as N/A)
+  unit: string;
+  basis: 'INPUT' | 'CALCULATED_TOTAL' | 'CALCULATED_PER_CASE' | 'CALCULATED_RATIO';
+}
+
+export interface CanonicalSkuResult {
+  skuId: string;
+  brandId: CanonicalBrandId;
+  brandGroup: Exclude<BrandGroup, 'ALL'>;
+  packType: string;
+  geography: string;
+  period: string;
+  baseAssumptionsSourceId: string;
+  baseAssumptionsStatus: AssumptionSourceStatus;
+  simulatedAssumptionsSourceId: string;
+  simulatedAssumptionsStatus: AssumptionSourceStatus;
+  base: SkuScenarioTotals;
+  simulated: SkuScenarioTotals;
+  changes: {
+    transactions: MetricComparison;
+    volumeUC: MetricComparison;
+    volumePC: MetricComparison;
+    gsv: MetricComparison;
+    nsv: MetricComparison;
+    bottlerCOGS: MetricComparison;
+    bottlerGP: MetricComparison;
+    koGP: MetricComparison;
+    systemGP: MetricComparison;
+  };
+}
+
+export interface GroupKpiSummary {
+  transactions: MetricComparison;
+  volumeUC: MetricComparison;
+  volumePC: MetricComparison;
+  gsv: MetricComparison;
+  nsv: MetricComparison;
+  bottlerCOGS: MetricComparison;
+  bottlerGP: MetricComparison;
+  bottlerGPPerPC: MetricComparison;
+  bottlerGMPercent: MetricComparison;
+  koNetRevenue: MetricComparison;
+  koCOGS: MetricComparison;
+  koGP: MetricComparison;
+  koGMPercent: MetricComparison;
+  systemGP: MetricComparison;
+  systemGMPercent: MetricComparison;
+  perCaseWeighted: {
+    mrpPerPC: MetricComparison;
+    retailerMarginPerPC: MetricComparison;
+    distributorMarginPerPC: MetricComparison;
+    gsvPerPC: MetricComparison;
+    discountsPerPC: MetricComparison;
+    gstPerPC: MetricComparison;
+    nsvPerPC: MetricComparison;
+    rmDisPctOfMrp: MetricComparison;
+    rmDisPerBottle: MetricComparison;
+    concentrateCostPerPC: MetricComparison;
+    concentrateSupportPerPC: MetricComparison;
+    netConcentrateCostPerPC: MetricComparison;
+    rawMaterialCostPerPC: MetricComparison;
+    packagingCostPerPC: MetricComparison;
+    manufacturingOverheadsPerPC: MetricComparison;
+    scmSavingsPerPC: MetricComparison;
+    sourcingFreightCostPerPC: MetricComparison;
+    bottlerCogsPerPC: MetricComparison;
+    bottlerGPPerPC: MetricComparison;
+    koNetRevenuePerPC: MetricComparison;
+    koCogsPerPC: MetricComparison;
+    coolerDepreciationPerPC: MetricComparison;
+    inventoryProvisionPerPC: MetricComparison;
+    koGPPerPC: MetricComparison;
+    systemGPPerPC: MetricComparison;
+    bottlesPerPC: MetricComparison;
+  };
+}
+
+export interface ValidationCheckResult {
+  id: string;
+  name: string;
+  passed: boolean;
+  details: string;
+}
+
+export interface ValidationReport {
+  status: 'PASS' | 'PASS_WITH_WARNINGS' | 'FAIL';
+  errors: string[];
+  warnings: string[];
+  checks: ValidationCheckResult[];
+}
+
+export interface VolumeMovementReconciliation {
+  brandGroup: BrandGroup;
+  totalVolumeUcDelta: number;
+  internalNetUc: number;
+  competitionUc: number;
+  categoryUc: number;
+  intraGroupNettedUc: number;
+  reconciledDifferenceUc: number;
+}
+
+export interface CanonicalSimulationPayload {
+  scenario: {
+    id: string;
+    type: ScenarioTypeCode;
+    brandGroup: BrandGroup;
+    basePackMl: number;
+    simulatedPackMl: number;
+    baseMRP: number;
+    simulatedMRP: number;
+    geography: string;
+    period: string;
+    unitCaseLitres: number;
+    koConversionFactor: number;
+  };
+  skuResults: CanonicalSkuResult[];
+  groupSummary: GroupKpiSummary;
+  volumeMovementReconciliation: VolumeMovementReconciliation;
+  validation: ValidationReport;
+}
+
 export interface SimulationResult {
   sku: SkuRecord;
   scenarioId?: ScenarioPresetId;
@@ -213,50 +463,53 @@ export interface SimulationResult {
   simPackSizeLabel: string;
   currentPrice: number;
   newPrice: number;
-  priceChangePct: number;
-  volumeImpactPct: number;
+  priceChangePct: number | null;
+  volumeImpactPct: number | null;
   volumeDeltaLakh: number;
   baseVolumeLakh: number;
   simVolumeLakh: number;
   lyVolumeLakh: number;
-  nsvImpactPct: number;
+  nsvImpactPct: number | null;
   nsvDeltaLakh: number;
   baseNsvLakh: number;
   simNsvLakh: number;
   lyNsvLakh: number;
-  gpImpactPct: number;
+  gpImpactPct: number | null;
   gpDeltaLakh: number;
   baseGpLakh: number;
   simGpLakh: number;
   lyGpLakh: number;
-  marginImpactPts: number;
-  baseMarginPct: number;
-  simMarginPct: number;
+  marginImpactPts: number | null;
+  baseMarginPct: number | null;
+  simMarginPct: number | null;
 
-  // 9 Simulator KPIs in raw units (for strict B/M/K formatting)
+  // Canonical single-source-of-truth KPI calculation JSON payload
+  canonicalPayload: CanonicalSimulationPayload;
+
+  // KPI values projected directly from canonicalPayload.groupSummary (no recalculation)
   baseTransactions: number;
   simTransactions: number;
   lyTransactions: number;
   transactionDelta: number;
-  transactionImpactPct: number;
+  transactionImpactPct: number | null;
 
   baseVolumeUc: number;
   simVolumeUc: number;
   lyVolumeUc: number;
   volumeUcDelta: number;
-  volumeUcImpactPct: number;
+  volumeUcImpactPct: number | null;
 
   baseVolumePc: number;
   simVolumePc: number;
   lyVolumePc: number;
   volumePcDelta: number;
-  volumePcImpactPct: number;
+  volumePcImpactPct: number | null;
 
   baseGsvInr: number;
   simGsvInr: number;
   lyGsvInr: number;
   gsvDeltaInr: number;
-  gsvImpactPct: number;
+  gsvImpactPct: number | null;
 
   baseNsvInr: number;
   simNsvInr: number;
@@ -266,27 +519,27 @@ export interface SimulationResult {
   baseCciGpInr: number;
   simCciGpInr: number;
   cciGpDeltaInr: number;
-  cciGpImpactPct: number;
+  cciGpImpactPct: number | null;
 
   baseBottlerGpInr: number;
   simBottlerGpInr: number;
   lyBottlerGpInr: number;
   bottlerGpDeltaInr: number;
-  bottlerGpImpactPct: number;
+  bottlerGpImpactPct: number | null;
 
-  baseBottlerGmPct: number;
-  simBottlerGmPct: number;
-  bottlerGmImpactPts: number;
+  baseBottlerGmPct: number | null;
+  simBottlerGmPct: number | null;
+  bottlerGmImpactPts: number | null;
 
   baseSystemGpInr: number;
   simSystemGpInr: number;
   lySystemGpInr: number;
   systemGpDeltaInr: number;
-  systemGpImpactPct: number;
+  systemGpImpactPct: number | null;
 
-  baseSystemGmPct: number;
-  simSystemGmPct: number;
-  systemGmImpactPts: number;
+  baseSystemGmPct: number | null;
+  simSystemGmPct: number | null;
+  systemGmImpactPts: number | null;
 
   salesReadVolPct: number;
   surveyReadVolPct: number;
@@ -326,11 +579,11 @@ export interface SavedScenario {
   category: CategoryFilter;
   currentPrice: number;
   newPrice: number;
-  priceChangePct: number;
-  volumeImpactPct: number;
-  nsvImpactPct: number;
-  gpImpactPct: number;
-  marginImpactPts: number;
+  priceChangePct: number | null;
+  volumeImpactPct: number | null;
+  nsvImpactPct: number | null;
+  gpImpactPct: number | null;
+  marginImpactPts: number | null;
   simNsvLakh: number;
   simGpLakh: number;
   simTransactions?: number;
@@ -339,7 +592,7 @@ export interface SavedScenario {
   simNsvInr?: number;
   simBottlerGpInr?: number;
   simSystemGpInr?: number;
-  systemGpImpactPct?: number;
+  systemGpImpactPct?: number | null;
   confidence: AgreementLevel;
 }
 

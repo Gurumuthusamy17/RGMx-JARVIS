@@ -12,6 +12,9 @@ import {
 import {
   formatCompactCurrency,
   formatCompactNumber,
+  formatPctLevel,
+  formatSignedPct,
+  formatSignedPts,
 } from '../utils/formatters';
 import { BusinessSummarySection } from './BusinessSummarySection';
 import { ExecutiveSummarySection } from './ExecutiveSummarySection';
@@ -58,15 +61,19 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
     });
   };
 
-  const fmtSignPct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
-  const fmtSignPts = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)} pts`;
-  const toneClass = (val: number) =>
-    val > 0 ? 'text-[#15803D]' : val < 0 ? 'text-[#DC2626]' : 'text-[#6B7280]';
+  const toneClass = (val: number | null) =>
+    val === null || !Number.isFinite(val)
+      ? 'text-[#6B7280]'
+      : val > 0
+        ? 'text-[#15803D]'
+        : val < 0
+          ? 'text-[#DC2626]'
+          : 'text-[#6B7280]';
 
   const kpis = [
     {
       label: '1. Transactions',
-      primary: fmtSignPct(simResult.transactionImpactPct),
+      primary: formatSignedPct(simResult.transactionImpactPct),
       delta: `${formatCompactNumber(simResult.transactionDelta, true)} txns`,
       base: formatCompactNumber(simResult.baseTransactions),
       sim: formatCompactNumber(simResult.simTransactions),
@@ -74,7 +81,7 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
     },
     {
       label: '2. Volume (UC)',
-      primary: fmtSignPct(simResult.volumeUcImpactPct),
+      primary: formatSignedPct(simResult.volumeUcImpactPct),
       delta: `${formatCompactNumber(simResult.volumeUcDelta, true)} UC`,
       base: `${formatCompactNumber(simResult.baseVolumeUc)} UC`,
       sim: `${formatCompactNumber(simResult.simVolumeUc)} UC`,
@@ -82,7 +89,7 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
     },
     {
       label: '3. GSV',
-      primary: fmtSignPct(simResult.gsvImpactPct),
+      primary: formatSignedPct(simResult.gsvImpactPct),
       delta: formatCompactCurrency(simResult.gsvDeltaInr, true),
       base: formatCompactCurrency(simResult.baseGsvInr),
       sim: formatCompactCurrency(simResult.simGsvInr),
@@ -90,7 +97,7 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
     },
     {
       label: '4. NSV',
-      primary: fmtSignPct(simResult.nsvImpactPct),
+      primary: formatSignedPct(simResult.nsvImpactPct),
       delta: formatCompactCurrency(simResult.nsvDeltaInr, true),
       base: formatCompactCurrency(simResult.baseNsvInr),
       sim: formatCompactCurrency(simResult.simNsvInr),
@@ -98,7 +105,7 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
     },
     {
       label: '5. Bottler GP',
-      primary: fmtSignPct(simResult.bottlerGpImpactPct),
+      primary: formatSignedPct(simResult.bottlerGpImpactPct),
       delta: formatCompactCurrency(simResult.bottlerGpDeltaInr, true),
       base: formatCompactCurrency(simResult.baseBottlerGpInr),
       sim: formatCompactCurrency(simResult.simBottlerGpInr),
@@ -106,15 +113,15 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
     },
     {
       label: '6. Bottler GM%',
-      primary: fmtSignPts(simResult.bottlerGmImpactPts),
+      primary: formatSignedPts(simResult.bottlerGmImpactPts),
       delta: 'Bottler GP / NSV',
-      base: `${simResult.baseBottlerGmPct.toFixed(1)}%`,
-      sim: `${simResult.simBottlerGmPct.toFixed(1)}%`,
+      base: formatPctLevel(simResult.baseBottlerGmPct),
+      sim: formatPctLevel(simResult.simBottlerGmPct),
       toneVal: simResult.bottlerGmImpactPts,
     },
     {
       label: '7. System GP',
-      primary: fmtSignPct(simResult.systemGpImpactPct),
+      primary: formatSignedPct(simResult.systemGpImpactPct),
       delta: formatCompactCurrency(simResult.systemGpDeltaInr, true),
       base: formatCompactCurrency(simResult.baseSystemGpInr),
       sim: formatCompactCurrency(simResult.simSystemGpInr),
@@ -122,10 +129,10 @@ export const AgenticSimulationCard: React.FC<AgenticSimulationCardProps> = ({
     },
     {
       label: '8. System GM%',
-      primary: fmtSignPts(simResult.systemGmImpactPts),
+      primary: formatSignedPts(simResult.systemGmImpactPts),
       delta: 'System GP / NSV',
-      base: `${simResult.baseSystemGmPct.toFixed(1)}%`,
-      sim: `${simResult.simSystemGmPct.toFixed(1)}%`,
+      base: formatPctLevel(simResult.baseSystemGmPct),
+      sim: formatPctLevel(simResult.simSystemGmPct),
       toneVal: simResult.systemGmImpactPts,
     },
   ];

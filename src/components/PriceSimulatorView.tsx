@@ -19,6 +19,9 @@ import {
 import {
   formatCompactCurrency,
   formatCompactNumber,
+  formatPctLevel,
+  formatSignedPct,
+  formatSignedPts,
 } from '../utils/formatters';
 import { BusinessSummarySection } from './BusinessSummarySection';
 import { ExecutiveSummarySection } from './ExecutiveSummarySection';
@@ -183,10 +186,14 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     );
   };
 
-  const fmtSignPct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
-  const fmtSignPts = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)} pts`;
-  const toneClass = (val: number) =>
-    val > 0 ? 'text-[#15803D]' : val < 0 ? 'text-[#DC2626]' : 'text-[#6B7280]';
+  const toneClass = (val: number | null) =>
+    val === null || !Number.isFinite(val)
+      ? 'text-[#6B7280]'
+      : val > 0
+        ? 'text-[#15803D]'
+        : val < 0
+          ? 'text-[#DC2626]'
+          : 'text-[#6B7280]';
 
   const resultGroup: BrandGroup = simResult.brandGroup ?? 'ALL';
 
@@ -194,7 +201,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
   const highLevelKpis = [
     {
       label: '1. Transactions',
-      primary: fmtSignPct(simResult.transactionImpactPct),
+      primary: formatSignedPct(simResult.transactionImpactPct),
       delta: `${formatCompactNumber(simResult.transactionDelta, true)} txns`,
       base: formatCompactNumber(simResult.baseTransactions),
       sim: formatCompactNumber(simResult.simTransactions),
@@ -202,7 +209,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     },
     {
       label: '2. Volume (UC)',
-      primary: fmtSignPct(simResult.volumeUcImpactPct),
+      primary: formatSignedPct(simResult.volumeUcImpactPct),
       delta: `${formatCompactNumber(simResult.volumeUcDelta, true)} UC`,
       base: `${formatCompactNumber(simResult.baseVolumeUc)} UC`,
       sim: `${formatCompactNumber(simResult.simVolumeUc)} UC`,
@@ -210,7 +217,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     },
     {
       label: '3. GSV',
-      primary: fmtSignPct(simResult.gsvImpactPct),
+      primary: formatSignedPct(simResult.gsvImpactPct),
       delta: formatCompactCurrency(simResult.gsvDeltaInr, true),
       base: formatCompactCurrency(simResult.baseGsvInr),
       sim: formatCompactCurrency(simResult.simGsvInr),
@@ -218,7 +225,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     },
     {
       label: '4. NSV',
-      primary: fmtSignPct(simResult.nsvImpactPct),
+      primary: formatSignedPct(simResult.nsvImpactPct),
       delta: formatCompactCurrency(simResult.nsvDeltaInr, true),
       base: formatCompactCurrency(simResult.baseNsvInr),
       sim: formatCompactCurrency(simResult.simNsvInr),
@@ -226,7 +233,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     },
     {
       label: '5. Bottler GP',
-      primary: fmtSignPct(simResult.bottlerGpImpactPct),
+      primary: formatSignedPct(simResult.bottlerGpImpactPct),
       delta: formatCompactCurrency(simResult.bottlerGpDeltaInr, true),
       base: formatCompactCurrency(simResult.baseBottlerGpInr),
       sim: formatCompactCurrency(simResult.simBottlerGpInr),
@@ -234,15 +241,15 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     },
     {
       label: '6. Bottler GM%',
-      primary: fmtSignPts(simResult.bottlerGmImpactPts),
+      primary: formatSignedPts(simResult.bottlerGmImpactPts),
       delta: 'Bottler GP / NSV',
-      base: `${simResult.baseBottlerGmPct.toFixed(1)}%`,
-      sim: `${simResult.simBottlerGmPct.toFixed(1)}%`,
+      base: formatPctLevel(simResult.baseBottlerGmPct),
+      sim: formatPctLevel(simResult.simBottlerGmPct),
       toneVal: simResult.bottlerGmImpactPts,
     },
     {
       label: '7. System GP',
-      primary: fmtSignPct(simResult.systemGpImpactPct),
+      primary: formatSignedPct(simResult.systemGpImpactPct),
       delta: formatCompactCurrency(simResult.systemGpDeltaInr, true),
       base: formatCompactCurrency(simResult.baseSystemGpInr),
       sim: formatCompactCurrency(simResult.simSystemGpInr),
@@ -250,10 +257,10 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
     },
     {
       label: '8. System GM%',
-      primary: fmtSignPts(simResult.systemGmImpactPts),
+      primary: formatSignedPts(simResult.systemGmImpactPts),
       delta: 'System GP / NSV',
-      base: `${simResult.baseSystemGmPct.toFixed(1)}%`,
-      sim: `${simResult.simSystemGmPct.toFixed(1)}%`,
+      base: formatPctLevel(simResult.baseSystemGmPct),
+      sim: formatPctLevel(simResult.simSystemGmPct),
       toneVal: simResult.systemGmImpactPts,
     },
   ];
@@ -491,7 +498,7 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                   {simResult.sku.state} · {resultGroup} ({BRAND_GROUP_DESC[resultGroup]}) ·{' '}
                   {simResult.changeType === 'packSize'
                     ? `Pack Downsize (${simResult.basePackSizeLabel} → ${simResult.simPackSizeLabel} at ₹${simResult.newPrice})`
-                    : `Price Change (₹${simResult.currentPrice} → ₹${simResult.newPrice}, ${simResult.priceChangePct > 0 ? '+' : ''}${simResult.priceChangePct}%)`}
+                    : `Price Change (₹${simResult.currentPrice} → ₹${simResult.newPrice}, ${formatSignedPct(simResult.priceChangePct)})`}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
@@ -593,10 +600,10 @@ export const PriceSimulatorView: React.FC<PriceSimulatorViewProps> = ({
                     <th className="py-2 px-3 font-semibold">Value Chain</th>
                     <th className="py-2 px-2.5 font-semibold">Entity</th>
                     <th className="py-2 px-2.5 text-right font-semibold bg-[#B91C1C]">
-                      Base ({simResult.basePackSizeLabel} @ ₹{simResult.currentPrice})
+                      Base
                     </th>
                     <th className="py-2 px-2.5 text-right font-semibold bg-[#DC2626]">
-                      Simulated ({simResult.simPackSizeLabel} @ ₹{simResult.newPrice})
+                      Simulated
                     </th>
                     <th className="py-2 px-2.5 text-right font-semibold">
                       Abs Change

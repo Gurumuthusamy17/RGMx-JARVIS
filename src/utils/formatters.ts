@@ -49,3 +49,58 @@ export function formatCompactCurrency(
   }
   return `${sign}₹${inK.toFixed(1)}K`;
 }
+
+/**
+ * Display-only formatter for signed percentage changes.
+ * Returns "N/A" when base denominator is zero/null (never Infinity or NaN).
+ */
+export function formatSignedPct(
+  value: number | null | undefined,
+  decimals = 1
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return 'N/A';
+  }
+  return `${value > 0 ? '+' : ''}${value.toFixed(decimals)}%`;
+}
+
+/**
+ * Display-only formatter for absolute percentage change magnitude (without +/- sign).
+ * Returns "N/A" when base denominator is zero/null.
+ */
+export function formatAbsPct(
+  value: number | null | undefined,
+  decimals = 1
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return 'N/A';
+  }
+  return `${Math.abs(value).toFixed(decimals)}%`;
+}
+
+/**
+ * Display-only formatter for percentage-point deltas.
+ */
+export function formatSignedPts(
+  value: number | null | undefined,
+  decimals = 1
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return 'N/A';
+  }
+  return `${value > 0 ? '+' : ''}${value.toFixed(decimals)} pts`;
+}
+
+/**
+ * Display-only formatter for percentage levels (e.g., GM%).
+ */
+export function formatPctLevel(
+  value: number | null | undefined,
+  decimals = 1
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return 'N/A';
+  }
+  return `${value.toFixed(decimals)}%`;
+}
+
