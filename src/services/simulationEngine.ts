@@ -75,10 +75,6 @@ export function buildPriceCurve(
       (salesElasticity * 0.42 + surveyElasticity * 0.58).toFixed(2)
     );
 
-    const convexity =
-      pctPriceDiff > 0
-        ? 1 + pctPriceDiff * 0.45
-        : 1 + Math.abs(pctPriceDiff) * 0.12;
     const salesVolPct = Number(
       (
         (Math.pow(priceRatio, salesElasticity) - 1) *
@@ -96,14 +92,7 @@ export function buildPriceCurve(
     const volumePct =
       price === currentPrice
         ? 0
-        : Number(
-            (
-              (Math.pow(priceRatio, recElast) - 1) *
-              100 *
-              convexity *
-              0.96
-            ).toFixed(1)
-          );
+        : Number(((Math.pow(priceRatio, recElast) - 1) * 100).toFixed(1));
 
     const nsvPct =
       price === currentPrice
