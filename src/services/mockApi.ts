@@ -23,8 +23,12 @@ import {
   snapToTestedPrice,
 } from './simulationEngine';
 import {
+  formatAbsPct,
   formatCompactCurrency,
   formatCompactNumber,
+  formatPctLevel,
+  formatSignedPct,
+  formatSignedPts,
 } from '../utils/formatters';
 
 const delay = (ms = 140) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -219,15 +223,8 @@ function nowTime(): string {
   });
 }
 
-function fmtSignPct(n: number): string {
-  return `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
-}
-
-function fmtSignPts(n: number): string {
-  return `${n > 0 ? '+' : ''}${n.toFixed(1)} pts`;
-}
-
-function toneOf(val: number): 'positive' | 'negative' | 'neutral' {
+function toneOf(val: number | null): 'positive' | 'negative' | 'neutral' {
+  if (val === null || !Number.isFinite(val)) return 'neutral';
   if (val > 0) return 'positive';
   if (val < 0) return 'negative';
   return 'neutral';
@@ -239,65 +236,65 @@ function buildSimulationKpiHighlights(
   return [
     {
       label: 'Transaction',
-      value: fmtSignPct(sim.transactionImpactPct),
+      value: formatSignedPct(sim.transactionImpactPct),
       subtext: `${formatCompactNumber(sim.transactionDelta, true)} txns`,
       detail: `${formatCompactNumber(sim.baseTransactions)} → ${formatCompactNumber(sim.simTransactions)}`,
       tone: toneOf(sim.transactionImpactPct),
     },
     {
       label: 'Volume UC',
-      value: fmtSignPct(sim.volumeUcImpactPct),
+      value: formatSignedPct(sim.volumeUcImpactPct),
       subtext: `${formatCompactNumber(sim.volumeUcDelta, true)} UC`,
       detail: `${formatCompactNumber(sim.baseVolumeUc)} → ${formatCompactNumber(sim.simVolumeUc)} UC`,
       tone: toneOf(sim.volumeUcImpactPct),
     },
     {
       label: 'Volume PC',
-      value: fmtSignPct(sim.volumePcImpactPct),
+      value: formatSignedPct(sim.volumePcImpactPct),
       subtext: `${formatCompactNumber(sim.volumePcDelta, true)} PC`,
       detail: `${formatCompactNumber(sim.baseVolumePc)} → ${formatCompactNumber(sim.simVolumePc)} PC`,
       tone: toneOf(sim.volumePcImpactPct),
     },
     {
       label: 'GSV',
-      value: fmtSignPct(sim.gsvImpactPct),
+      value: formatSignedPct(sim.gsvImpactPct),
       subtext: formatCompactCurrency(sim.gsvDeltaInr, true),
       detail: `${formatCompactCurrency(sim.baseGsvInr)} → ${formatCompactCurrency(sim.simGsvInr)}`,
       tone: toneOf(sim.gsvImpactPct),
     },
     {
       label: 'NSV',
-      value: fmtSignPct(sim.nsvImpactPct),
+      value: formatSignedPct(sim.nsvImpactPct),
       subtext: formatCompactCurrency(sim.nsvDeltaInr, true),
       detail: `${formatCompactCurrency(sim.baseNsvInr)} → ${formatCompactCurrency(sim.simNsvInr)}`,
       tone: toneOf(sim.nsvImpactPct),
     },
     {
       label: 'Bottler GP',
-      value: fmtSignPct(sim.bottlerGpImpactPct),
+      value: formatSignedPct(sim.bottlerGpImpactPct),
       subtext: formatCompactCurrency(sim.bottlerGpDeltaInr, true),
       detail: `${formatCompactCurrency(sim.baseBottlerGpInr)} → ${formatCompactCurrency(sim.simBottlerGpInr)}`,
       tone: toneOf(sim.bottlerGpImpactPct),
     },
     {
       label: 'Bottler GM%',
-      value: fmtSignPts(sim.bottlerGmImpactPts),
+      value: formatSignedPts(sim.bottlerGmImpactPts),
       subtext: 'Bottler GP / NSV',
-      detail: `${sim.baseBottlerGmPct.toFixed(1)}% → ${sim.simBottlerGmPct.toFixed(1)}%`,
+      detail: `${formatPctLevel(sim.baseBottlerGmPct)} → ${formatPctLevel(sim.simBottlerGmPct)}`,
       tone: toneOf(sim.bottlerGmImpactPts),
     },
     {
       label: 'System GP',
-      value: fmtSignPct(sim.systemGpImpactPct),
+      value: formatSignedPct(sim.systemGpImpactPct),
       subtext: formatCompactCurrency(sim.systemGpDeltaInr, true),
       detail: `${formatCompactCurrency(sim.baseSystemGpInr)} → ${formatCompactCurrency(sim.simSystemGpInr)}`,
       tone: toneOf(sim.systemGpImpactPct),
     },
     {
       label: 'System GM%',
-      value: fmtSignPts(sim.systemGmImpactPts),
+      value: formatSignedPts(sim.systemGmImpactPts),
       subtext: 'System GP / NSV',
-      detail: `${sim.baseSystemGmPct.toFixed(1)}% → ${sim.simSystemGmPct.toFixed(1)}%`,
+      detail: `${formatPctLevel(sim.baseSystemGmPct)} → ${formatPctLevel(sim.simSystemGmPct)}`,
       tone: toneOf(sim.systemGmImpactPts),
     },
   ];
@@ -322,13 +319,19 @@ function buildPortfolioBaselineKpis(
   const totalSystemGp = sims.reduce((a, b) => a + b.baseSystemGpInr, 0);
   const lySystemGp = sims.reduce((a, b) => a + b.lySystemGpInr, 0);
 
-  const bottlerGmPct = totalNsv > 0 ? (totalBottlerGp / totalNsv) * 100 : 0;
-  const lyBottlerGmPct = lyNsv > 0 ? (lyBottlerGp / lyNsv) * 100 : 0;
-  const bottlerGmVsLy = Number((bottlerGmPct - lyBottlerGmPct).toFixed(1));
+  const bottlerGmPct = totalNsv > 0 ? (totalBottlerGp / totalNsv) * 100 : null;
+  const lyBottlerGmPct = lyNsv > 0 ? (lyBottlerGp / lyNsv) * 100 : null;
+  const bottlerGmVsLy =
+    bottlerGmPct !== null && lyBottlerGmPct !== null
+      ? bottlerGmPct - lyBottlerGmPct
+      : null;
 
-  const systemGmPct = totalNsv > 0 ? (totalSystemGp / totalNsv) * 100 : 0;
-  const lySystemGmPct = lyNsv > 0 ? (lySystemGp / lyNsv) * 100 : 0;
-  const systemGmVsLy = Number((systemGmPct - lySystemGmPct).toFixed(1));
+  const systemGmPct = totalNsv > 0 ? (totalSystemGp / totalNsv) * 100 : null;
+  const lySystemGmPct = lyNsv > 0 ? (lySystemGp / lyNsv) * 100 : null;
+  const systemGmVsLy =
+    systemGmPct !== null && lySystemGmPct !== null
+      ? systemGmPct - lySystemGmPct
+      : null;
 
   const scopeDetail =
     skus.length === 1
@@ -380,8 +383,8 @@ function buildPortfolioBaselineKpis(
     },
     {
       label: 'Bottler GM%',
-      value: `${bottlerGmPct.toFixed(1)}%`,
-      subtext: `${fmtSignPts(bottlerGmVsLy)} vs LY`,
+      value: formatPctLevel(bottlerGmPct),
+      subtext: `${formatSignedPts(bottlerGmVsLy)} vs LY`,
       detail: 'Bottler GP / NSV',
       tone: toneOf(bottlerGmVsLy),
     },
@@ -394,8 +397,8 @@ function buildPortfolioBaselineKpis(
     },
     {
       label: 'System GM%',
-      value: `${systemGmPct.toFixed(1)}%`,
-      subtext: `${fmtSignPts(systemGmVsLy)} vs LY`,
+      value: formatPctLevel(systemGmPct),
+      subtext: `${formatSignedPts(systemGmVsLy)} vs LY`,
       detail: 'System GP / NSV',
       tone: toneOf(systemGmVsLy),
     },
@@ -406,8 +409,16 @@ function buildSimulationTableRows(
   sim: SimulationResult,
   includeStatusCol = false
 ): string[][] {
-  const growLabel = (delta: number, isVol = false) =>
-    delta > 0 ? 'Yes' : delta < 0 ? (isVol ? 'Loses volume' : 'No') : 'Flat';
+  const growLabel = (delta: number | null, isVol = false) =>
+    delta === null || !Number.isFinite(delta)
+      ? 'N/A'
+      : delta > 0
+        ? 'Yes'
+        : delta < 0
+          ? isVol
+            ? 'Loses volume'
+            : 'No'
+          : 'Flat';
 
   const rows: {
     metric: string;
@@ -420,63 +431,63 @@ function buildSimulationTableRows(
       metric: 'Transaction',
       base: formatCompactNumber(sim.baseTransactions),
       simulated: formatCompactNumber(sim.simTransactions),
-      change: `${fmtSignPct(sim.transactionImpactPct)} (${formatCompactNumber(sim.transactionDelta, true)})`,
+      change: `${formatSignedPct(sim.transactionImpactPct)} (${formatCompactNumber(sim.transactionDelta, true)})`,
       status: growLabel(sim.transactionDelta, true),
     },
     {
       metric: 'Volume UC',
       base: `${formatCompactNumber(sim.baseVolumeUc)} UC`,
       simulated: `${formatCompactNumber(sim.simVolumeUc)} UC`,
-      change: `${fmtSignPct(sim.volumeUcImpactPct)} (${formatCompactNumber(sim.volumeUcDelta, true)} UC)`,
+      change: `${formatSignedPct(sim.volumeUcImpactPct)} (${formatCompactNumber(sim.volumeUcDelta, true)} UC)`,
       status: growLabel(sim.volumeUcDelta, true),
     },
     {
       metric: 'Volume PC',
       base: `${formatCompactNumber(sim.baseVolumePc)} PC`,
       simulated: `${formatCompactNumber(sim.simVolumePc)} PC`,
-      change: `${fmtSignPct(sim.volumePcImpactPct)} (${formatCompactNumber(sim.volumePcDelta, true)} PC)`,
+      change: `${formatSignedPct(sim.volumePcImpactPct)} (${formatCompactNumber(sim.volumePcDelta, true)} PC)`,
       status: growLabel(sim.volumePcDelta, true),
     },
     {
       metric: 'GSV',
       base: formatCompactCurrency(sim.baseGsvInr),
       simulated: formatCompactCurrency(sim.simGsvInr),
-      change: `${fmtSignPct(sim.gsvImpactPct)} (${formatCompactCurrency(sim.gsvDeltaInr, true)})`,
+      change: `${formatSignedPct(sim.gsvImpactPct)} (${formatCompactCurrency(sim.gsvDeltaInr, true)})`,
       status: growLabel(sim.gsvDeltaInr),
     },
     {
       metric: 'NSV',
       base: formatCompactCurrency(sim.baseNsvInr),
       simulated: formatCompactCurrency(sim.simNsvInr),
-      change: `${fmtSignPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)})`,
+      change: `${formatSignedPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)})`,
       status: growLabel(sim.nsvDeltaInr),
     },
     {
       metric: 'Bottler GP',
       base: formatCompactCurrency(sim.baseBottlerGpInr),
       simulated: formatCompactCurrency(sim.simBottlerGpInr),
-      change: `${fmtSignPct(sim.bottlerGpImpactPct)} (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)})`,
+      change: `${formatSignedPct(sim.bottlerGpImpactPct)} (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)})`,
       status: growLabel(sim.bottlerGpDeltaInr),
     },
     {
       metric: 'Bottler GM%',
-      base: `${sim.baseBottlerGmPct.toFixed(1)}%`,
-      simulated: `${sim.simBottlerGmPct.toFixed(1)}%`,
-      change: fmtSignPts(sim.bottlerGmImpactPts),
+      base: formatPctLevel(sim.baseBottlerGmPct),
+      simulated: formatPctLevel(sim.simBottlerGmPct),
+      change: formatSignedPts(sim.bottlerGmImpactPts),
       status: growLabel(sim.bottlerGmImpactPts),
     },
     {
       metric: 'System GP',
       base: formatCompactCurrency(sim.baseSystemGpInr),
       simulated: formatCompactCurrency(sim.simSystemGpInr),
-      change: `${fmtSignPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)})`,
+      change: `${formatSignedPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)})`,
       status: growLabel(sim.systemGpDeltaInr),
     },
     {
       metric: 'System GM%',
-      base: `${sim.baseSystemGmPct.toFixed(1)}%`,
-      simulated: `${sim.simSystemGmPct.toFixed(1)}%`,
-      change: fmtSignPts(sim.systemGmImpactPts),
+      base: formatPctLevel(sim.baseSystemGmPct),
+      simulated: formatPctLevel(sim.simSystemGmPct),
+      change: formatSignedPts(sim.systemGmImpactPts),
       status: growLabel(sim.systemGmImpactPts),
     },
   ];
@@ -778,7 +789,7 @@ export async function askJarvisAssistant(
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `At ₹${sim.newPrice} in ${effectiveFilters.state}, ${targetSku.name} loses ${Math.abs(sim.transactionImpactPct).toFixed(1)}% volume (${formatCompactNumber(absTxns)} transactions / ${formatCompactNumber(absUc)} UC per month): ${targetSku.switching.competitorPct}% shifts to competitors, ${targetSku.switching.ownSkusPct}% is recaptured by own SKUs (led by ${targetSku.switching.mainOwnSku}), and ${targetSku.switching.leavesCategoryPct}% exits the category.`,
+      text: `At ₹${sim.newPrice} in ${effectiveFilters.state}, ${targetSku.name} loses ${formatAbsPct(sim.transactionImpactPct)} volume (${formatCompactNumber(absTxns)} transactions / ${formatCompactNumber(absUc)} UC per month): ${targetSku.switching.competitorPct}% shifts to competitors, ${targetSku.switching.ownSkusPct}% is recaptured by own SKUs (led by ${targetSku.switching.mainOwnSku}), and ${targetSku.switching.leavesCategoryPct}% exits the category.`,
       metaLine: `${effectiveFilters.state} · ${targetSku.name} · Conjoint switching model`,
       highlights: buildSimulationKpiHighlights(sim),
       table: {
@@ -826,13 +837,13 @@ export async function askJarvisAssistant(
     const nsvGrows = sim.nsvDeltaInr > 0;
     const bottlerGpGrows = sim.bottlerGpDeltaInr > 0;
     const systemGpGrows = sim.systemGpDeltaInr > 0;
-    const volLostPct = Math.abs(sim.volumeUcImpactPct).toFixed(1);
+    const volLostPct = formatAbsPct(sim.volumeUcImpactPct);
 
     return {
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `Taking ${sprite2l.name} from ₹${sprite2l.shelfPrice} to ₹95 (+${sim.priceChangePct.toFixed(1)}% price) in ${effectiveFilters.state} loses ${volLostPct}% monthly volume (${formatCompactNumber(sim.transactionDelta, true)} transactions / ${formatCompactNumber(sim.volumeUcDelta, true)} UC / ${formatCompactNumber(sim.volumePcDelta, true)} PC). GSV and NSV ${nsvGrows ? `grow by +${sim.nsvImpactPct.toFixed(1)}% (+${formatCompactCurrency(sim.nsvDeltaInr)})` : `dip by ${Math.abs(sim.nsvImpactPct).toFixed(1)}% (${formatCompactCurrency(sim.nsvDeltaInr, true)}, ${formatCompactCurrency(sim.baseNsvInr)} → ${formatCompactCurrency(sim.simNsvInr)}) because volume falls faster than the price increase`}. Bottler GP ${bottlerGpGrows ? `grows +${sim.bottlerGpImpactPct.toFixed(1)}% (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)}, Bottler GM% ${fmtSignPts(sim.bottlerGmImpactPts)})` : `moves ${fmtSignPct(sim.bottlerGpImpactPct)}`} and System GP ${systemGpGrows ? `grows +${sim.systemGpImpactPct.toFixed(1)}% (${formatCompactCurrency(sim.systemGpDeltaInr, true)}, System GM% ${fmtSignPts(sim.systemGmImpactPts)})` : `moves ${fmtSignPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)})`}.`,
+      text: `Taking ${sprite2l.name} from ₹${sprite2l.shelfPrice} to ₹95 (${formatSignedPct(sim.priceChangePct)} price) in ${effectiveFilters.state} loses ${volLostPct} monthly volume (${formatCompactNumber(sim.transactionDelta, true)} transactions / ${formatCompactNumber(sim.volumeUcDelta, true)} UC / ${formatCompactNumber(sim.volumePcDelta, true)} PC). GSV and NSV ${nsvGrows ? `grow by ${formatSignedPct(sim.nsvImpactPct)} (+${formatCompactCurrency(sim.nsvDeltaInr)})` : `dip by ${formatAbsPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)}, ${formatCompactCurrency(sim.baseNsvInr)} → ${formatCompactCurrency(sim.simNsvInr)}) because volume falls faster than the price increase`}. Bottler GP ${bottlerGpGrows ? `grows ${formatSignedPct(sim.bottlerGpImpactPct)} (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)}, Bottler GM% ${formatSignedPts(sim.bottlerGmImpactPts)})` : `moves ${formatSignedPct(sim.bottlerGpImpactPct)}`} and System GP ${systemGpGrows ? `grows ${formatSignedPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)}, System GM% ${formatSignedPts(sim.systemGmImpactPts)})` : `moves ${formatSignedPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)})`}.`,
       metaLine: `${effectiveFilters.state} · ${sprite2l.name} · Conjoint + sales history model (${sim.confidence} confidence)`,
       highlights: buildSimulationKpiHighlights(sim),
       table: {
@@ -895,7 +906,7 @@ export async function askJarvisAssistant(
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `Moving ${targetSku.name} from ₹${sim.currentPrice} to ₹${sim.newPrice} (${sim.priceChangePct > 0 ? '+' : ''}${sim.priceChangePct}% price ${direction}) in ${effectiveFilters.state} shifts monthly volume by ${fmtSignPct(sim.volumeUcImpactPct)} (${formatCompactNumber(sim.transactionDelta, true)} txns / ${formatCompactNumber(sim.volumeUcDelta, true)} UC / ${formatCompactNumber(sim.volumePcDelta, true)} PC). GSV moves ${fmtSignPct(sim.gsvImpactPct)} (${formatCompactCurrency(sim.gsvDeltaInr, true)}) and NSV moves ${fmtSignPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)}), while Bottler GP moves ${fmtSignPct(sim.bottlerGpImpactPct)} (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)}, GM ${fmtSignPts(sim.bottlerGmImpactPts)}) and System GP moves ${fmtSignPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)}, GM ${fmtSignPts(sim.systemGmImpactPts)}).`,
+      text: `Moving ${targetSku.name} from ₹${sim.currentPrice} to ₹${sim.newPrice} (${formatSignedPct(sim.priceChangePct)} price ${direction}) in ${effectiveFilters.state} shifts monthly volume by ${formatSignedPct(sim.volumeUcImpactPct)} (${formatCompactNumber(sim.transactionDelta, true)} txns / ${formatCompactNumber(sim.volumeUcDelta, true)} UC / ${formatCompactNumber(sim.volumePcDelta, true)} PC). GSV moves ${formatSignedPct(sim.gsvImpactPct)} (${formatCompactCurrency(sim.gsvDeltaInr, true)}) and NSV moves ${formatSignedPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)}), while Bottler GP moves ${formatSignedPct(sim.bottlerGpImpactPct)} (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)}, GM ${formatSignedPts(sim.bottlerGmImpactPts)}) and System GP moves ${formatSignedPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)}, GM ${formatSignedPts(sim.systemGmImpactPts)}).`,
       metaLine: `${effectiveFilters.state} · ${targetSku.name} · Base ${formatCompactNumber(sim.baseVolumeUc)} UC → Sim ${formatCompactNumber(sim.simVolumeUc)} UC`,
       highlights: buildSimulationKpiHighlights(sim),
       table: {
@@ -1164,7 +1175,7 @@ export async function askJarvisAssistant(
       id: `msg-${Date.now()}`,
       sender: 'jarvis',
       timestamp: nowTime(),
-      text: `In ${filters.state}, the ₹/litre price ladder steps cleanly down as pack size increases across PET 750.00ML and PET 2.25L: PET 750.00ML sits at ₹53/L, while PET 2.25L sits at ₹40/L (-25% vs PET 750.00ML). For Gross Profit expansion, ${gpUpside.name} shows the strongest upside (+${upsideSim.bottlerGpImpactPct.toFixed(1)}% Bottler GP / ${formatCompactCurrency(upsideSim.bottlerGpDeltaInr, true)} and ${fmtSignPct(upsideSim.systemGpImpactPct)} System GP at ₹${gpUpside.gpBestPrice}).`,
+      text: `In ${filters.state}, the ₹/litre price ladder steps cleanly down as pack size increases across PET 750.00ML and PET 2.25L: PET 750.00ML sits at ₹53/L, while PET 2.25L sits at ₹40/L (-25% vs PET 750.00ML). For Gross Profit expansion, ${gpUpside.name} shows the strongest upside (${formatSignedPct(upsideSim.bottlerGpImpactPct)} Bottler GP / ${formatCompactCurrency(upsideSim.bottlerGpDeltaInr, true)} and ${formatSignedPct(upsideSim.systemGpImpactPct)} System GP at ₹${gpUpside.gpBestPrice}).`,
       metaLine: isUpsideQuery
         ? `${filters.state} · Top GP-upside scenario: ${gpUpside.name} ₹${gpUpside.shelfPrice} → ₹${gpUpside.gpBestPrice}`
         : `${filters.state} · Pack-Price Ladder (PET 750.00ML & PET 2.25L) · Baseline KPIs for ${pool.length} packs in scope`,
