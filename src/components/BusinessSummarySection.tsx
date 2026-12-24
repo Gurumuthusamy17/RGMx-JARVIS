@@ -1,11 +1,46 @@
 import React from 'react';
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
-import { BusinessSummaryData } from '../types/rgm';
+import { BusinessSummaryData, BusinessSummaryItem } from '../types/rgm';
 
 interface BusinessSummarySectionProps {
   summary: BusinessSummaryData;
   sectionNumber?: number;
   compact?: boolean;
+}
+
+function getHighlightTone(
+  metric: string,
+  itemId: BusinessSummaryItem['id'],
+  rowTone: 'positive' | 'negative' | 'neutral'
+): 'positive' | 'negative' | 'neutral' {
+  // Match signed deltas such as "Txns -19.1%", "GP/PC +84.6%", "System GM +9.0 pts"
+  const signedMatch = metric.match(/(?:^|\s)([+\-−]\d+(?:\.\d+)?)(?:\s*(?:%|pts|UC|PC))?/i);
+  if (signedMatch) {
+    const val = parseFloat(signedMatch[1].replace('−', '-'));
+    if (val > 0) return 'positive';
+    if (val < 0) return 'negative';
+    return 'neutral';
+  }
+
+  // Volume Movement chips show unsigned magnitudes (e.g., "Competition 57% (27.7K UC)").
+  // Use the row's net volume direction for non-zero entries and keep 0% / 0 UC neutral.
+  if (itemId === 'volume-movement') {
+    const isZero =
+      /\b0(?:\.0+)?%/.test(metric) && /\(0(?:\.0+)?\s*UC\)/i.test(metric);
+    return isZero ? 'neutral' : rowTone;
+  }
+
+  return 'neutral';
+}
+
+function highlightChipClass(tone: 'positive' | 'negative' | 'neutral'): string {
+  if (tone === 'positive') {
+    return 'bg-[#ECFDF3] border-[#BBF7D0] text-[#15803D]';
+  }
+  if (tone === 'negative') {
+    return 'bg-[#FEE2E2] border-[#FECACA] text-[#B91C1C]';
+  }
+  return 'bg-white border-gray-200 text-gray-800';
 }
 
 const ToneBadge: React.FC<{ tone: 'positive' | 'negative' | 'neutral' }> = ({
@@ -72,14 +107,19 @@ export const BusinessSummarySection: React.FC<BusinessSummarySectionProps> = ({
                   {item.heading}
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {item.highlights.map((metric) => (
-                    <span
-                      key={metric}
-                      className="px-1.5 py-0.5 rounded bg-white border border-gray-200 text-[9.5px] font-semibold text-gray-800 tabular-nums"
-                    >
-                      {metric}
-                    </span>
-                  ))}
+                  {item.highlights.map((metric) => {
+                    const chipTone = getHighlightTone(metric, item.id, item.tone);
+                    return (
+                      <span
+                        key={metric}
+                        className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold tabular-nums ${highlightChipClass(
+                          chipTone
+                        )}`}
+                      >
+                        {metric}
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
               <ToneBadge tone={item.tone} />
