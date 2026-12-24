@@ -5,8 +5,10 @@ import {
   BrandGroup,
   BusinessSummaryData,
   BusinessSummaryItem,
+  CanonicalSkuResult,
   ChangeType,
   ExecutiveSummaryData,
+  GroupKpiSummary,
   PriceCurvePoint,
   RawSkuSeed,
   ScenarioPresetId,
@@ -15,13 +17,28 @@ import {
   SkuRecord,
   SourceOfVolumeItem,
   ValueChainLineItem,
+  VolumeMovementReconciliation,
   VolumeSourcingSection,
   VolumeSourcingSkuItem,
   WaterfallStep,
 } from '../types/rgm';
 import {
+  buildCanonicalSimulationPayload,
+  calculateSkuScenarioComparison,
+  calculateSkuScenarioTotals,
+  getAssumptionsForSkuPack,
+  getBrandGroupLabel,
+  getBrandGroupMembers,
+  resolveCanonicalBrandId,
+  UNIT_CASE_LITRES,
+} from './kpiCalculationEngine';
+import {
+  formatAbsPct,
   formatCompactCurrency,
   formatCompactNumber,
+  formatPctLevel,
+  formatSignedPct,
+  formatSignedPts,
 } from '../utils/formatters';
 
 const appConfig = appConfigJson as AppBootstrapConfig;
@@ -410,374 +427,286 @@ function buildSourcingSections(
   ];
 }
 
-function fmtPctDelta(base: number, sim: number): string {
-  if (Math.abs(base) < 1e-6) return '0.0%';
-  const pct = ((sim - base) / Math.abs(base)) * 100;
-  return `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
-}
-
-function toneForDelta(delta: number, inverseGood = false): 'positive' | 'negative' | 'neutral' {
-  if (Math.abs(delta) < 0.01) return 'neutral';
+function toneForDelta(
+  delta: number | null,
+  inverseGood = false
+): 'positive' | 'negative' | 'neutral' {
+  if (delta === null || !Number.isFinite(delta) || Math.abs(delta) < 1e-6) {
+    return 'neutral';
+  }
   const effective = inverseGood ? -delta : delta;
   return effective > 0 ? 'positive' : 'negative';
 }
 
+function fmtInr2(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return 'N/A';
+  const normalized = Math.abs(value) < 0.005 ? 0 : value;
+  return `₹${normalized.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function fmtInrSigned2(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return 'N/A';
+  if (Math.abs(value) < 0.005) return '₹0.00';
+  const sign = value > 0 ? '+' : '-';
+  return `${sign}₹${Math.abs(value).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function fmtCompactCurrency2(rupees: number, showPlus = false): string {
+  const abs = Math.abs(rupees);
+  const sign = rupees < 0 ? '-' : showPlus && rupees > 0 ? '+' : '';
+  if (abs >= 1_000_000_000) {
+    return `${sign}₹${(abs / 1_000_000_000).toFixed(2)}B`;
+  }
+  if (abs >= 1_000_000) {
+    return `${sign}₹${(abs / 1_000_000).toFixed(2)}M`;
+  }
+  const inK = abs / 1_000;
+  if (inK < 0.005) {
+    return '₹0.00K';
+  }
+  return `${sign}₹${inK.toFixed(2)}K`;
+}
+
+function toneForDeltaThreshold(
+  delta: number | null,
+  inverseGood = false,
+  threshold = 0.005
+): 'positive' | 'negative' | 'neutral' {
+  if (delta === null || !Number.isFinite(delta) || Math.abs(delta) < threshold) {
+    return 'neutral';
+  }
+  const effective = inverseGood ? -delta : delta;
+  return effective > 0 ? 'positive' : 'negative';
+}
+
+function fmtInr0(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return 'N/A';
+  const rounded = Math.round(value);
+  return `₹${(rounded === 0 ? 0 : rounded).toLocaleString('en-IN')}`;
+}
+
+function fmtInrSigned0(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return 'N/A';
+  const rounded = Math.round(value);
+  if (rounded === 0) return '₹0';
+  const sign = rounded > 0 ? '+' : '-';
+  return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN')}`;
+}
+
+/**
+ * Projects the exact 19-row Value Chain Summary format directly from canonicalPayload.groupSummary.
+ * Zero independent recalculation of financial metrics; missing sub-line assumptions display as "N/A".
+ * Uses 2-decimal precision uniformly except the 8 per-case cost sub-lines displayed as whole values.
+ */
 function buildValueChainRows(params: {
-  caseLot: number;
+  groupSummary: GroupKpiSummary;
   currentPrice: number;
   newPrice: number;
-  baseSizeLitres: number;
-  simSizeLitres: number;
-  baseTransactions: number;
-  simTransactions: number;
-  baseVolumePc: number;
-  simVolumePc: number;
-  baseNsvInr: number;
-  simNsvInr: number;
-  baseCciGpInr: number;
-  simCciGpInr: number;
-  baseBottlerGpInr: number;
-  simBottlerGpInr: number;
-  baseSystemGpInr: number;
-  simSystemGpInr: number;
-  baseBottlerGmPct: number;
-  simBottlerGmPct: number;
-  baseSystemGmPct: number;
-  simSystemGmPct: number;
 }): ValueChainLineItem[] {
-  const {
-    caseLot,
-    currentPrice,
-    newPrice,
-    baseSizeLitres,
-    simSizeLitres,
-    baseVolumePc,
-    simVolumePc,
-    baseNsvInr,
-    simNsvInr,
-    baseCciGpInr,
-    simCciGpInr,
-    baseBottlerGpInr,
-    simBottlerGpInr,
-    baseSystemGpInr,
-    simSystemGpInr,
-    baseBottlerGmPct,
-    simBottlerGmPct,
-    baseSystemGmPct,
-    simSystemGmPct,
-  } = params;
+  const { groupSummary, currentPrice, newPrice } = params;
+  const pc = groupSummary.perCaseWeighted;
 
-  const baseNrCase = baseVolumePc > 0 ? baseNsvInr / baseVolumePc : 0;
-  const simNrCase = simVolumePc > 0 ? simNsvInr / simVolumePc : 0;
+  const priceAbs = newPrice - currentPrice;
+  const pricePct = currentPrice > 0 ? (priceAbs / currentPrice) * 100 : null;
 
-  const exTaxBaseBtl = currentPrice / 1.4;
-  const exTaxSimBtl = newPrice / 1.4;
-  const baseNrBtl = baseNrCase / caseLot;
-  const simNrBtl = simNrCase / caseLot;
+  const makePerCaseCostRow = (
+    label: string,
+    entity: ValueChainLineItem['entity'],
+    metric: GroupKpiSummary['perCaseWeighted']['bottlerCogsPerPC'],
+    inverseGood = true,
+    rowTone: ValueChainLineItem['rowTone'] = 'default',
+    wholeNumber = false
+  ): ValueChainLineItem => ({
+    label,
+    entity,
+    baseValue: wholeNumber ? fmtInr0(metric.base) : fmtInr2(metric.base),
+    simValue: wholeNumber ? fmtInr0(metric.simulated) : fmtInr2(metric.simulated),
+    absChange: wholeNumber ? fmtInrSigned0(metric.absChange) : fmtInrSigned2(metric.absChange),
+    pctChange: formatSignedPct(metric.pctChange, wholeNumber ? 0 : 2),
+    changeTone: toneForDeltaThreshold(metric.absChange, inverseGood, wholeNumber ? 0.5 : 0.005),
+    rowTone,
+  });
 
-  const baseRmDisBtl = Math.max(0.4, exTaxBaseBtl - baseNrBtl);
-  const simRmDisBtl = Math.max(0.4, exTaxSimBtl - simNrBtl);
-  const baseRmDisPct = exTaxBaseBtl > 0 ? (baseRmDisBtl / exTaxBaseBtl) * 100 : 0;
-  const simRmDisPct = exTaxSimBtl > 0 ? (simRmDisBtl / exTaxSimBtl) * 100 : 0;
-
-  const baseBottlerGpCase = baseVolumePc > 0 ? baseBottlerGpInr / baseVolumePc : 0;
-  const simBottlerGpCase = simVolumePc > 0 ? simBottlerGpInr / simVolumePc : 0;
-
-  const baseTotalMfgCase = Math.max(20, baseNrCase - baseBottlerGpCase);
-  const simTotalMfgCase = Math.max(20, simNrCase - simBottlerGpCase);
-
-  const baseNetConcCase = baseVolumePc > 0 ? baseCciGpInr / baseVolumePc : 0;
-  const simNetConcCase = simVolumePc > 0 ? simCciGpInr / simVolumePc : 0;
-
-  const baseConcCost = baseNetConcCase * 1.12;
-  const simConcCost = simNetConcCase * 1.12;
-  const baseSupport = baseConcCost - baseNetConcCase;
-  const simSupport = simConcCost - simNetConcCase;
-
-  const sizeRatio = baseSizeLitres > 0 ? simSizeLitres / baseSizeLitres : 1;
-  const baseNonConc = Math.max(15, baseTotalMfgCase - baseNetConcCase);
-  const simNonConc = Math.max(15, simTotalMfgCase - simNetConcCase);
-
-  const baseRmExConc = baseNonConc * 0.34;
-  const simRmExConc = baseRmExConc * sizeRatio;
-  const basePkg = baseNonConc * 0.48;
-  const simPkg = basePkg * Math.pow(sizeRatio, 0.72);
-  const baseMfgOh = baseNonConc * 0.16;
-  const simMfgOh = baseMfgOh * (0.65 + 0.35 * sizeRatio);
-  const baseScmSavings = baseNonConc * 0.05;
-  const simScmSavings = baseScmSavings;
-  const baseSourcing = Math.max(
-    1,
-    baseTotalMfgCase -
-      (baseNetConcCase + baseRmExConc + basePkg + baseMfgOh - baseScmSavings)
-  );
-  const simSourcing = Math.max(
-    1,
-    simNonConc - (simRmExConc + simPkg + simMfgOh - simScmSavings)
-  );
-
-  const fmtInr1 = (v: number) => `₹${v.toFixed(1)}`;
-  const fmtInr0 = (v: number) => `₹${Math.round(v).toLocaleString('en-IN')}`;
-  const fmtInrDelta1 = (d: number) => `${d > 0 ? '+' : d < 0 ? '-' : ''}₹${Math.abs(d).toFixed(1)}`;
-  const fmtInrDelta0 = (d: number) =>
-    `${d > 0 ? '+' : d < 0 ? '-' : ''}₹${Math.round(Math.abs(d)).toLocaleString('en-IN')}`;
+  const bottlerGmPtsDelta = groupSummary.bottlerGMPercent.absChange;
+  const systemGmPtsDelta = groupSummary.systemGMPercent.absChange;
+  const rmDisPtsDelta = pc.rmDisPctOfMrp.absChange;
 
   return [
     {
       label: 'MRP (per Bottle)',
       entity: 'Market / Case',
-      baseValue: `₹${currentPrice}`,
-      simValue: `₹${newPrice}`,
-      absChange: fmtInrDelta0(newPrice - currentPrice),
-      pctChange: fmtPctDelta(currentPrice, newPrice),
-      changeTone: toneForDelta(newPrice - currentPrice),
+      baseValue: fmtInr2(currentPrice),
+      simValue: fmtInr2(newPrice),
+      absChange: fmtInrSigned2(priceAbs),
+      pctChange: formatSignedPct(pricePct, 2),
+      changeTone: toneForDeltaThreshold(priceAbs),
       rowTone: 'cream',
     },
     {
       label: 'Case Lot (Bottles / PC)',
       entity: 'Market / Case',
-      baseValue: `${caseLot}`,
-      simValue: `${caseLot}`,
-      absChange: '0',
-      pctChange: '0.0%',
-      changeTone: 'neutral',
+      baseValue: pc.bottlesPerPC.base !== null ? `${Math.round(pc.bottlesPerPC.base)}` : 'N/A',
+      simValue: pc.bottlesPerPC.simulated !== null ? `${Math.round(pc.bottlesPerPC.simulated)}` : 'N/A',
+      absChange:
+        pc.bottlesPerPC.absChange !== null
+          ? `${Math.round(pc.bottlesPerPC.absChange) > 0 ? '+' : ''}${Math.round(pc.bottlesPerPC.absChange)}`
+          : 'N/A',
+      pctChange: formatSignedPct(pc.bottlesPerPC.pctChange, 2),
+      changeTone: toneForDelta(pc.bottlesPerPC.absChange),
       rowTone: 'cream',
     },
     {
-      label: 'RM + Dis % (of Ex-Tax)',
+      label: 'RM + Dis % (of MRP)',
       entity: 'Market / Case',
-      baseValue: `${baseRmDisPct.toFixed(1)}%`,
-      simValue: `${simRmDisPct.toFixed(1)}%`,
-      absChange: `${simRmDisPct - baseRmDisPct > 0 ? '+' : ''}${(simRmDisPct - baseRmDisPct).toFixed(1)} pts`,
-      pctChange: fmtPctDelta(baseRmDisPct, simRmDisPct),
-      changeTone: toneForDelta(simRmDisPct - baseRmDisPct, true),
+      baseValue: formatPctLevel(pc.rmDisPctOfMrp.base, 2),
+      simValue: formatPctLevel(pc.rmDisPctOfMrp.simulated, 2),
+      absChange: formatSignedPts(rmDisPtsDelta, 2),
+      pctChange: formatSignedPct(pc.rmDisPctOfMrp.pctChange, 2),
+      changeTone: toneForDeltaThreshold(rmDisPtsDelta, true),
       rowTone: 'default',
     },
     {
       label: 'RM + Dis / Bottle',
       entity: 'Market / Case',
-      baseValue: fmtInr1(baseRmDisBtl),
-      simValue: fmtInr1(simRmDisBtl),
-      absChange: fmtInrDelta1(simRmDisBtl - baseRmDisBtl),
-      pctChange: fmtPctDelta(baseRmDisBtl, simRmDisBtl),
-      changeTone: toneForDelta(simRmDisBtl - baseRmDisBtl, true),
+      baseValue: fmtInr2(pc.rmDisPerBottle.base),
+      simValue: fmtInr2(pc.rmDisPerBottle.simulated),
+      absChange: fmtInrSigned2(pc.rmDisPerBottle.absChange),
+      pctChange: formatSignedPct(pc.rmDisPerBottle.pctChange, 2),
+      changeTone: toneForDeltaThreshold(pc.rmDisPerBottle.absChange, true),
       rowTone: 'default',
     },
     {
       label: 'NR / Case (NSV / PC)',
       entity: 'Bottler',
-      baseValue: fmtInr0(baseNrCase),
-      simValue: fmtInr0(simNrCase),
-      absChange: fmtInrDelta0(simNrCase - baseNrCase),
-      pctChange: fmtPctDelta(baseNrCase, simNrCase),
-      changeTone: toneForDelta(simNrCase - baseNrCase),
+      baseValue: fmtInr2(pc.nsvPerPC.base),
+      simValue: fmtInr2(pc.nsvPerPC.simulated),
+      absChange: fmtInrSigned2(pc.nsvPerPC.absChange),
+      pctChange: formatSignedPct(pc.nsvPerPC.pctChange, 2),
+      changeTone: toneForDeltaThreshold(pc.nsvPerPC.absChange),
       rowTone: 'cream',
     },
-    {
-      label: 'Concentrate Cost / Case',
-      entity: 'CCI Operating Unit',
-      baseValue: fmtInr0(baseConcCost),
-      simValue: fmtInr0(simConcCost),
-      absChange: fmtInrDelta0(simConcCost - baseConcCost),
-      pctChange: fmtPctDelta(baseConcCost, simConcCost),
-      changeTone: 'neutral',
-      rowTone: 'default',
-    },
-    {
-      label: 'Support / PhC',
-      entity: 'CCI Operating Unit',
-      baseValue: fmtInr0(baseSupport),
-      simValue: fmtInr0(simSupport),
-      absChange: fmtInrDelta0(simSupport - baseSupport),
-      pctChange: fmtPctDelta(baseSupport, simSupport),
-      changeTone: 'neutral',
-      rowTone: 'default',
-    },
-    {
-      label: 'Net Concentrate Cost / Case',
-      entity: 'CCI Operating Unit',
-      baseValue: fmtInr0(baseNetConcCase),
-      simValue: fmtInr0(simNetConcCase),
-      absChange: fmtInrDelta0(simNetConcCase - baseNetConcCase),
-      pctChange: fmtPctDelta(baseNetConcCase, simNetConcCase),
-      changeTone: toneForDelta(simNetConcCase - baseNetConcCase),
-      rowTone: 'default',
-    },
-    {
-      label: 'Raw Material Cost (ex conc.)',
-      entity: 'Bottler',
-      baseValue: fmtInr0(baseRmExConc),
-      simValue: fmtInr0(simRmExConc),
-      absChange: fmtInrDelta0(simRmExConc - baseRmExConc),
-      pctChange: fmtPctDelta(baseRmExConc, simRmExConc),
-      changeTone: toneForDelta(simRmExConc - baseRmExConc, true),
-      rowTone: 'default',
-    },
-    {
-      label: 'Packaging Material Cost',
-      entity: 'Bottler',
-      baseValue: fmtInr0(basePkg),
-      simValue: fmtInr0(simPkg),
-      absChange: fmtInrDelta0(simPkg - basePkg),
-      pctChange: fmtPctDelta(basePkg, simPkg),
-      changeTone: toneForDelta(simPkg - basePkg, true),
-      rowTone: 'default',
-    },
-    {
-      label: 'Mfg. Overheads',
-      entity: 'Bottler',
-      baseValue: fmtInr0(baseMfgOh),
-      simValue: fmtInr0(simMfgOh),
-      absChange: fmtInrDelta0(simMfgOh - baseMfgOh),
-      pctChange: fmtPctDelta(baseMfgOh, simMfgOh),
-      changeTone: toneForDelta(simMfgOh - baseMfgOh, true),
-      rowTone: 'default',
-    },
-    {
-      label: 'SCM Savings (Credit)',
-      entity: 'Bottler',
-      baseValue: fmtInr0(baseScmSavings),
-      simValue: fmtInr0(simScmSavings),
-      absChange: fmtInrDelta0(simScmSavings - baseScmSavings),
-      pctChange: fmtPctDelta(baseScmSavings, simScmSavings),
-      changeTone: 'neutral',
-      rowTone: 'default',
-    },
-    {
-      label: 'Sourcing Cost',
-      entity: 'Bottler',
-      baseValue: fmtInr0(baseSourcing),
-      simValue: fmtInr0(simSourcing),
-      absChange: fmtInrDelta0(simSourcing - baseSourcing),
-      pctChange: fmtPctDelta(baseSourcing, simSourcing),
-      changeTone: toneForDelta(simSourcing - baseSourcing, true),
-      rowTone: 'default',
-    },
-    {
-      label: 'Total Manufacturing Cost / Case',
-      entity: 'Bottler',
-      baseValue: fmtInr0(baseTotalMfgCase),
-      simValue: fmtInr0(simTotalMfgCase),
-      absChange: fmtInrDelta0(simTotalMfgCase - baseTotalMfgCase),
-      pctChange: fmtPctDelta(baseTotalMfgCase, simTotalMfgCase),
-      changeTone: toneForDelta(simTotalMfgCase - baseTotalMfgCase, true),
-      rowTone: 'subtotal',
-    },
+    makePerCaseCostRow('Concentrate Cost / Case', 'CCI Operating Unit', pc.concentrateCostPerPC, true, 'default', true),
+    makePerCaseCostRow('Support / PhC', 'CCI Operating Unit', pc.concentrateSupportPerPC, false, 'default', true),
+    makePerCaseCostRow('Net Concentrate Cost / Case', 'CCI Operating Unit', pc.netConcentrateCostPerPC, true, 'default', true),
+    makePerCaseCostRow('Raw Material Cost (ex conc.)', 'Bottler', pc.rawMaterialCostPerPC, true, 'default', true),
+    makePerCaseCostRow('Packaging Material Cost', 'Bottler', pc.packagingCostPerPC, true, 'default', true),
+    makePerCaseCostRow('Mfg. Overheads', 'Bottler', pc.manufacturingOverheadsPerPC, true, 'default', true),
+    makePerCaseCostRow('SCM Savings (Credit)', 'Bottler', pc.scmSavingsPerPC, false, 'default', true),
+    makePerCaseCostRow('Sourcing Cost', 'Bottler', pc.sourcingFreightCostPerPC, true, 'default', true),
+    makePerCaseCostRow('Total Manufacturing Cost / Case', 'Bottler', pc.bottlerCogsPerPC, true, 'subtotal'),
     {
       label: 'CCI Operating Unit GP (Total)',
       entity: 'CCI Operating Unit',
-      baseValue: formatCompactCurrency(baseCciGpInr),
-      simValue: formatCompactCurrency(simCciGpInr),
-      absChange: formatCompactCurrency(simCciGpInr - baseCciGpInr, true),
-      pctChange: fmtPctDelta(baseCciGpInr, simCciGpInr),
-      changeTone: toneForDelta(simCciGpInr - baseCciGpInr),
+      baseValue: fmtCompactCurrency2(groupSummary.koGP.base ?? 0),
+      simValue: fmtCompactCurrency2(groupSummary.koGP.simulated ?? 0),
+      absChange: fmtCompactCurrency2(groupSummary.koGP.absChange ?? 0, true),
+      pctChange: formatSignedPct(groupSummary.koGP.pctChange, 2),
+      changeTone: toneForDelta(groupSummary.koGP.absChange),
       rowTone: 'default',
     },
     {
       label: 'Bottler GP / Case (and Total)',
       entity: 'Bottler',
-      baseValue: `${fmtInr0(baseBottlerGpCase)} (${formatCompactCurrency(baseBottlerGpInr)})`,
-      simValue: `${fmtInr0(simBottlerGpCase)} (${formatCompactCurrency(simBottlerGpInr)})`,
-      absChange: formatCompactCurrency(simBottlerGpInr - baseBottlerGpInr, true),
-      pctChange: fmtPctDelta(baseBottlerGpInr, simBottlerGpInr),
-      changeTone: toneForDelta(simBottlerGpInr - baseBottlerGpInr),
+      baseValue: `${fmtInr2(pc.bottlerGPPerPC.base)} (${fmtCompactCurrency2(groupSummary.bottlerGP.base ?? 0)})`,
+      simValue: `${fmtInr2(pc.bottlerGPPerPC.simulated)} (${fmtCompactCurrency2(groupSummary.bottlerGP.simulated ?? 0)})`,
+      absChange: fmtCompactCurrency2(groupSummary.bottlerGP.absChange ?? 0, true),
+      pctChange: formatSignedPct(groupSummary.bottlerGP.pctChange, 2),
+      changeTone: toneForDelta(groupSummary.bottlerGP.absChange),
       rowTone: 'cream',
     },
     {
-      label: 'Bottler GP Margin %',
+      label: 'Bottler GM %',
       entity: 'Bottler',
-      baseValue: `${baseBottlerGmPct.toFixed(1)}%`,
-      simValue: `${simBottlerGmPct.toFixed(1)}%`,
-      absChange: `${simBottlerGmPct - baseBottlerGmPct > 0 ? '+' : ''}${(simBottlerGmPct - baseBottlerGmPct).toFixed(1)} pts`,
-      pctChange: fmtPctDelta(baseBottlerGmPct, simBottlerGmPct),
-      changeTone: toneForDelta(simBottlerGmPct - baseBottlerGmPct),
+      baseValue: formatPctLevel(groupSummary.bottlerGMPercent.base, 2),
+      simValue: formatPctLevel(groupSummary.bottlerGMPercent.simulated, 2),
+      absChange: formatSignedPts(bottlerGmPtsDelta, 2),
+      pctChange: formatSignedPct(groupSummary.bottlerGMPercent.pctChange, 2),
+      changeTone: toneForDeltaThreshold(bottlerGmPtsDelta),
       rowTone: 'blue',
     },
     {
       label: 'System GP (Total)',
       entity: 'Total System',
-      baseValue: formatCompactCurrency(baseSystemGpInr),
-      simValue: formatCompactCurrency(simSystemGpInr),
-      absChange: formatCompactCurrency(simSystemGpInr - baseSystemGpInr, true),
-      pctChange: fmtPctDelta(baseSystemGpInr, simSystemGpInr),
-      changeTone: toneForDelta(simSystemGpInr - baseSystemGpInr),
+      baseValue: fmtCompactCurrency2(groupSummary.systemGP.base ?? 0),
+      simValue: fmtCompactCurrency2(groupSummary.systemGP.simulated ?? 0),
+      absChange: fmtCompactCurrency2(groupSummary.systemGP.absChange ?? 0, true),
+      pctChange: formatSignedPct(groupSummary.systemGP.pctChange, 2),
+      changeTone: toneForDelta(groupSummary.systemGP.absChange),
       rowTone: 'cream',
     },
     {
-      label: 'System GP Margin %',
+      label: 'System GM %',
       entity: 'Total System',
-      baseValue: `${baseSystemGmPct.toFixed(1)}%`,
-      simValue: `${simSystemGmPct.toFixed(1)}%`,
-      absChange: `${simSystemGmPct - baseSystemGmPct > 0 ? '+' : ''}${(simSystemGmPct - baseSystemGmPct).toFixed(1)} pts`,
-      pctChange: fmtPctDelta(baseSystemGmPct, simSystemGmPct),
-      changeTone: toneForDelta(simSystemGmPct - baseSystemGmPct),
+      baseValue: formatPctLevel(groupSummary.systemGMPercent.base, 2),
+      simValue: formatPctLevel(groupSummary.systemGMPercent.simulated, 2),
+      absChange: formatSignedPts(systemGmPtsDelta, 2),
+      pctChange: formatSignedPct(groupSummary.systemGMPercent.pctChange, 2),
+      changeTone: toneForDeltaThreshold(systemGmPtsDelta),
       rowTone: 'blue',
     },
   ];
 }
 
 function buildSimulationInsights(sim: {
-  scenarioTitle: string;
   brandScopeLabel: string;
   changeType: ChangeType;
   basePackSizeLabel: string;
   simPackSizeLabel: string;
   currentPrice: number;
   newPrice: number;
-  transactionDelta: number;
-  transactionImpactPct: number;
-  volumeUcDelta: number;
-  volumeUcImpactPct: number;
-  nsvDeltaInr: number;
-  nsvImpactPct: number;
-  cciGpDeltaInr: number;
-  cciGpImpactPct: number;
-  bottlerGpDeltaInr: number;
-  bottlerGpImpactPct: number;
-  bottlerGmImpactPts: number;
-  systemGpDeltaInr: number;
-  systemGpImpactPct: number;
-  systemGmImpactPts: number;
+  groupSummary: GroupKpiSummary;
   volumeSourcingSections: VolumeSourcingSection[];
 }): SimulationInsightItem[] {
-  const fmtSignPct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
-  const isGain = sim.transactionDelta >= 0;
+  const gs = sim.groupSummary;
+  const txnDelta = gs.transactions.absChange ?? 0;
+  const isGain = txnDelta >= 0;
   const topDriver = [...sim.volumeSourcingSections].sort((a, b) => b.pct - a.pct)[0];
   const internalSec = sim.volumeSourcingSections.find((s) => s.key === 'internal');
   const compSec = sim.volumeSourcingSections.find((s) => s.key === 'competition');
 
   const perfSummary =
     sim.changeType === 'packSize'
-      ? `Downsizing ${sim.basePackSizeLabel} to ${sim.simPackSizeLabel} at ₹${sim.newPrice} (${sim.brandScopeLabel}) moves transactions by ${fmtSignPct(sim.transactionImpactPct)} (${formatCompactNumber(sim.transactionDelta, true)}), liquid volume (UC) by ${fmtSignPct(sim.volumeUcImpactPct)} (${formatCompactNumber(sim.volumeUcDelta, true)} UC), and NSV by ${fmtSignPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)}).`
-      : `Moving ${sim.basePackSizeLabel} from ₹${sim.currentPrice} to ₹${sim.newPrice} (${sim.brandScopeLabel}) shifts transactions ${fmtSignPct(sim.transactionImpactPct)} (${formatCompactNumber(sim.transactionDelta, true)}), volume ${fmtSignPct(sim.volumeUcImpactPct)} (${formatCompactNumber(sim.volumeUcDelta, true)} UC), and NSV ${fmtSignPct(sim.nsvImpactPct)} (${formatCompactCurrency(sim.nsvDeltaInr, true)}).`;
+      ? `Downsizing ${sim.basePackSizeLabel} to ${sim.simPackSizeLabel} at ₹${sim.newPrice} (${sim.brandScopeLabel}) moves transactions by ${formatSignedPct(gs.transactions.pctChange)} (${formatCompactNumber(txnDelta, true)}), liquid volume (UC) by ${formatSignedPct(gs.volumeUC.pctChange)} (${formatCompactNumber(gs.volumeUC.absChange ?? 0, true)} UC), and NSV by ${formatSignedPct(gs.nsv.pctChange)} (${formatCompactCurrency(gs.nsv.absChange ?? 0, true)}).`
+      : `Moving ${sim.basePackSizeLabel} from ₹${sim.currentPrice} to ₹${sim.newPrice} (${sim.brandScopeLabel}) shifts transactions ${formatSignedPct(gs.transactions.pctChange)} (${formatCompactNumber(txnDelta, true)}), volume ${formatSignedPct(gs.volumeUC.pctChange)} (${formatCompactNumber(gs.volumeUC.absChange ?? 0, true)} UC), and NSV ${formatSignedPct(gs.nsv.pctChange)} (${formatCompactCurrency(gs.nsv.absChange ?? 0, true)}).`;
 
   const topSkuHint = topDriver?.skus[0]
     ? ` (led by ${topDriver.skus[0].skuName} at ${topDriver.skus[0].pct}%)`
     : '';
   const movementSummary = isGain
-    ? `Net volume increases by +${formatCompactNumber(Math.abs(sim.transactionDelta))} txns (+${formatCompactNumber(Math.abs(sim.volumeUcDelta))} UC), led by ${topDriver?.title ?? 'Competition'} (${topDriver?.pct ?? 0}%)${topSkuHint}, while internal cannibalization accounts for ${internalSec?.pct ?? 0}% of gross gains.`
-    : `Net volume declines by ${formatCompactNumber(sim.transactionDelta, true)} txns (${formatCompactNumber(sim.volumeUcDelta, true)} UC), with ${compSec?.pct ?? 0}% flowing to competitors and ${internalSec?.pct ?? 0}% recaptured internally across own SKUs${topSkuHint}.`;
+    ? `Net volume increases by +${formatCompactNumber(Math.abs(txnDelta))} txns (+${formatCompactNumber(Math.abs(gs.volumeUC.absChange ?? 0))} UC), led by ${topDriver?.title ?? 'Competition'} (${topDriver?.pct ?? 0}%)${topSkuHint}, while internal cannibalization accounts for ${internalSec?.pct ?? 0}% of gross gains.`
+    : `Net volume declines by ${formatCompactNumber(txnDelta, true)} txns (${formatCompactNumber(gs.volumeUC.absChange ?? 0, true)} UC), with ${compSec?.pct ?? 0}% flowing to competitors and ${internalSec?.pct ?? 0}% recaptured internally across own SKUs${topSkuHint}.`;
 
-  const vcSummary = `CCI Operating Unit GP moves ${fmtSignPct(sim.cciGpImpactPct)} (${formatCompactCurrency(sim.cciGpDeltaInr, true)}), Bottler GP shifts ${fmtSignPct(sim.bottlerGpImpactPct)} (${formatCompactCurrency(sim.bottlerGpDeltaInr, true)}, ${sim.bottlerGmImpactPts >= 0 ? '+' : ''}${sim.bottlerGmImpactPts.toFixed(1)} pts GM), and System GP reaches ${fmtSignPct(sim.systemGpImpactPct)} (${formatCompactCurrency(sim.systemGpDeltaInr, true)}, ${sim.systemGmImpactPts >= 0 ? '+' : ''}${sim.systemGmImpactPts.toFixed(1)} pts GM).`;
+  const vcSummary = `KO GP moves ${formatSignedPct(gs.koGP.pctChange)} (${formatCompactCurrency(gs.koGP.absChange ?? 0, true)}), Bottler GP shifts ${formatSignedPct(gs.bottlerGP.pctChange)} (${formatCompactCurrency(gs.bottlerGP.absChange ?? 0, true)}, ${formatSignedPts(gs.bottlerGMPercent.absChange)} GM), and System GP reaches ${formatSignedPct(gs.systemGP.pctChange)} (${formatCompactCurrency(gs.systemGP.absChange ?? 0, true)}, ${formatSignedPts(gs.systemGMPercent.absChange)} GM).`;
+
+  const bottlerGpDelta = gs.bottlerGP.absChange ?? 0;
+  const nsvDelta = gs.nsv.absChange ?? 0;
+  const systemGpDelta = gs.systemGP.absChange ?? 0;
+  const bottlerGmPts = gs.bottlerGMPercent.absChange ?? 0;
 
   let recAction = '';
   let recTone: 'positive' | 'negative' | 'neutral' = 'neutral';
   if (sim.changeType === 'packSize') {
-    if (sim.bottlerGpDeltaInr >= -150_000 || sim.bottlerGmImpactPts >= 4.0) {
-      recAction = `Selectively deploy ${sim.simPackSizeLabel} @ ₹${sim.newPrice} for high-equity brands (${sim.brandScopeLabel}) to capture +${sim.bottlerGmImpactPts.toFixed(1)} pts Bottler GM% expansion, while defending ₹20/₹40 price-sensitive outlets against competitor switching.`;
-      recTone = sim.bottlerGpDeltaInr >= 0 ? 'positive' : 'neutral';
+    if (bottlerGpDelta >= 0 || bottlerGmPts >= 4.0) {
+      recAction = `Selectively deploy ${sim.simPackSizeLabel} @ ₹${sim.newPrice} for high-equity brands (${sim.brandScopeLabel}) to capture ${formatSignedPts(gs.bottlerGMPercent.absChange)} Bottler GM% expansion, while defending price-sensitive outlets against competitor switching.`;
+      recTone = bottlerGpDelta >= 0 ? 'positive' : 'neutral';
     } else {
-      recAction = `Avoid blanket downsizing across all brands; restrict ${sim.simPackSizeLabel} @ ₹${sim.newPrice} to Thums-Up and Sprite where stronger brand equity preserves NSV and lifts System GM% (+${sim.systemGmImpactPts.toFixed(1)} pts).`;
+      recAction = `Avoid blanket downsizing across all brands; restrict ${sim.simPackSizeLabel} @ ₹${sim.newPrice} to Thums Up and Sprite where stronger brand equity preserves NSV and supports System GM% (${formatSignedPts(gs.systemGMPercent.absChange)}).`;
       recTone = 'negative';
     }
-  } else if (sim.systemGpDeltaInr > 0 && sim.nsvDeltaInr >= 0) {
-    recAction = `Proceed with ₹${sim.currentPrice} → ₹${sim.newPrice} realization across ${sim.brandScopeLabel}: both NSV (${fmtSignPct(sim.nsvImpactPct)}) and System GP (${fmtSignPct(sim.systemGpImpactPct)}) expand cleanly with manageable competitive leakage.`;
+  } else if (systemGpDelta > 0 && nsvDelta >= 0) {
+    recAction = `Proceed with ₹${sim.currentPrice} → ₹${sim.newPrice} realization across ${sim.brandScopeLabel}: both NSV (${formatSignedPct(gs.nsv.pctChange)}) and System GP (${formatSignedPct(gs.systemGP.pctChange)}) expand cleanly with manageable competitive leakage.`;
     recTone = 'positive';
-  } else if (sim.bottlerGpDeltaInr > 0 && sim.nsvDeltaInr < 0) {
-    recAction = `Execute targeted price-up on ₹${sim.newPrice} only in low-elasticity outlets; protect share-at-risk accounts with selective trade promos so NSV (${fmtSignPct(sim.nsvImpactPct)}) does not erode overall franchise reach.`;
+  } else if (bottlerGpDelta > 0 && nsvDelta < 0) {
+    recAction = `Execute targeted price-up on ₹${sim.newPrice} only in low-elasticity outlets; protect share-at-risk accounts with selective trade promos so NSV (${formatSignedPct(gs.nsv.pctChange)}) does not erode overall franchise reach.`;
     recTone = 'neutral';
   } else {
-    recAction = `Hold ₹${sim.currentPrice} or deploy tactical promotion on high-elasticity SKUs; broad pricing to ₹${sim.newPrice} contracts both NSV (${fmtSignPct(sim.nsvImpactPct)}) and System GP (${fmtSignPct(sim.systemGpImpactPct)}).`;
+    recAction = `Hold ₹${sim.currentPrice} or deploy tactical promotion on high-elasticity SKUs; broad pricing to ₹${sim.newPrice} contracts both NSV (${formatSignedPct(gs.nsv.pctChange)}) and System GP (${formatSignedPct(gs.systemGP.pctChange)}).`;
     recTone = 'negative';
   }
 
@@ -785,7 +714,7 @@ function buildSimulationInsights(sim: {
     {
       category: 'KEY PERFORMANCE IMPACT',
       summary: perfSummary,
-      tone: toneForDelta(sim.nsvDeltaInr),
+      tone: toneForDelta(gs.nsv.absChange),
     },
     {
       category: 'VOLUME MOVEMENT',
@@ -795,7 +724,7 @@ function buildSimulationInsights(sim: {
     {
       category: 'VALUE CHAIN IMPACT',
       summary: vcSummary,
-      tone: toneForDelta(sim.systemGpDeltaInr),
+      tone: toneForDelta(gs.systemGP.absChange),
     },
     {
       category: 'RECOMMENDED ACTION',
@@ -805,6 +734,10 @@ function buildSimulationInsights(sim: {
   ];
 }
 
+/**
+ * Generates Business Summary & Key Insights strictly from canonicalPayload.groupSummary.
+ * Zero independent KPI recalculations inside summary generation.
+ */
 function buildBusinessSummary(params: {
   brandScopeLabel: string;
   brandGroup?: BrandGroup;
@@ -813,23 +746,7 @@ function buildBusinessSummary(params: {
   simPackSizeLabel: string;
   currentPrice: number;
   newPrice: number;
-  caseLot: number;
-  baseTransactions: number;
-  simTransactions: number;
-  baseVolumeUc: number;
-  simVolumeUc: number;
-  baseVolumePc: number;
-  simVolumePc: number;
-  baseGsvInr: number;
-  simGsvInr: number;
-  baseNsvInr: number;
-  simNsvInr: number;
-  baseBottlerGpInr: number;
-  simBottlerGpInr: number;
-  bottlerGmImpactPts: number;
-  baseSystemGpInr: number;
-  simSystemGpInr: number;
-  systemGmImpactPts: number;
+  groupSummary: GroupKpiSummary;
   volumeSourcingSections: VolumeSourcingSection[];
   nettedIntraGroupUc?: number;
 }): BusinessSummaryData {
@@ -841,38 +758,10 @@ function buildBusinessSummary(params: {
     simPackSizeLabel,
     currentPrice,
     newPrice,
-    caseLot,
-    baseTransactions,
-    simTransactions,
-    baseVolumeUc,
-    simVolumeUc,
-    baseVolumePc,
-    simVolumePc,
-    baseGsvInr,
-    simGsvInr,
-    baseNsvInr,
-    simNsvInr,
-    baseBottlerGpInr,
-    simBottlerGpInr,
-    bottlerGmImpactPts,
-    baseSystemGpInr,
-    simSystemGpInr,
-    systemGmImpactPts,
+    groupSummary,
     volumeSourcingSections,
     nettedIntraGroupUc = 0,
   } = params;
-
-  const pctChange = (simVal: number, baseVal: number): number | null => {
-    if (baseVal <= 0) return null;
-    return Number((((simVal / baseVal) - 1) * 100).toFixed(1));
-  };
-
-  const fmtSignedPct = (val: number | null): string =>
-    val === null ? 'N/A' : `${val > 0 ? '+' : ''}${val.toFixed(1)}%`;
-  const fmtAbsPct = (val: number | null): string =>
-    val === null ? 'N/A' : `${Math.abs(val).toFixed(1)}%`;
-  const fmtSignedPts = (val: number): string =>
-    `${val > 0 ? '+' : ''}${val.toFixed(1)} pts`;
 
   const groupDescMap: Record<BrandGroup, string> = {
     ALL: 'All Brands',
@@ -883,83 +772,69 @@ function buildBusinessSummary(params: {
     ? groupDescMap[brandGroup]
     : brandScopeLabel;
 
-  // Group-level GP/PC = Total Bottler GP / Total Physical Cases (never averaged across brands)
-  const baseGpPerPc = baseVolumePc > 0 ? baseBottlerGpInr / baseVolumePc : null;
-  const simGpPerPc = simVolumePc > 0 ? simBottlerGpInr / simVolumePc : null;
-  const gpPcChangePct =
-    baseGpPerPc !== null && baseGpPerPc > 0 && simGpPerPc !== null
-      ? Number((((simGpPerPc / baseGpPerPc) - 1) * 100).toFixed(1))
-      : null;
+  const caseLotLabel =
+    groupSummary.perCaseWeighted.bottlesPerPC.simulated !== null
+      ? `${Math.round(groupSummary.perCaseWeighted.bottlesPerPC.simulated)} bottles/PC`
+      : 'case config';
 
-  const txnChangePct = pctChange(simTransactions, baseTransactions);
-  const volumeUcChangePct = pctChange(simVolumeUc, baseVolumeUc);
-  const volumePcChangePct = pctChange(simVolumePc, baseVolumePc);
-  const gsvChangePct = pctChange(simGsvInr, baseGsvInr);
-  const nsvChangePct = pctChange(simNsvInr, baseNsvInr);
-  const netBottlerGpChangePct = pctChange(simBottlerGpInr, baseBottlerGpInr);
-  const systemGpChangePct = pctChange(simSystemGpInr, baseSystemGpInr);
+  const txnChangePct = groupSummary.transactions.pctChange;
+  const volumeUcChangePct = groupSummary.volumeUC.pctChange;
+  const volumePcChangePct = groupSummary.volumePC.pctChange;
+  const gsvChangePct = groupSummary.gsv.pctChange;
+  const nsvChangePct = groupSummary.nsv.pctChange;
+  const gpPcChangePct = groupSummary.bottlerGPPerPC.pctChange;
+  const netBottlerGpChangePct = groupSummary.bottlerGP.pctChange;
+  const koGpChangePct = groupSummary.koGP.pctChange;
+  const systemGpChangePct = groupSummary.systemGP.pctChange;
+  const bottlerGmImpactPts = groupSummary.bottlerGMPercent.absChange;
+  const systemGmImpactPts = groupSummary.systemGMPercent.absChange;
 
-  const txnDelta = simTransactions - baseTransactions;
   const isAllGroup = brandGroup === 'ALL' || !brandGroup;
   const scopePrefix = isAllGroup
     ? 'Across the total ALL-brand portfolio'
     : `For the ${brandGroup} group (distinct from total portfolio)`;
 
-  // 1. GP IMPACT (Bottler Profitability)
+  // 1. GP IMPACT
   let gpStatement = '';
   if (netBottlerGpChangePct === null || gpPcChangePct === null || txnChangePct === null) {
-    gpStatement = `${scopePrefix}, GP/PC change is ${fmtSignedPct(gpPcChangePct)} and Net Bottler GP change is ${fmtSignedPct(netBottlerGpChangePct)} (insufficient base denominator for full comparison).`;
+    gpStatement = `${scopePrefix}, Transaction change is ${formatSignedPct(txnChangePct)}, GP/PC change is ${formatSignedPct(gpPcChangePct)}, and Net Bottler GP change is ${formatSignedPct(netBottlerGpChangePct)} (insufficient base denominator for full comparison).`;
   } else if (changeType === 'packSize') {
     if (txnChangePct < 0 && gpPcChangePct > 0 && netBottlerGpChangePct > 0) {
-      gpStatement = `Despite a ${fmtAbsPct(txnChangePct)} transaction decline (${fmtSignedPct(volumePcChangePct)} physical cases at ${caseLot} bottles/PC), downsizing to ${simPackSizeLabel} improves Bottler GP/PC by ${fmtSignedPct(gpPcChangePct)}, resulting in a ${fmtSignedPct(netBottlerGpChangePct)} increase in Net Bottler GP.`;
+      gpStatement = `Despite a ${formatAbsPct(txnChangePct)} transaction decline (${formatSignedPct(volumePcChangePct)} physical cases at ${caseLotLabel}), downsizing to ${simPackSizeLabel} improves Bottler GP/PC by ${formatSignedPct(gpPcChangePct)}, resulting in a ${formatSignedPct(netBottlerGpChangePct)} increase in Net Bottler GP.`;
     } else if (txnChangePct < 0 && gpPcChangePct > 0 && netBottlerGpChangePct <= 0) {
-      gpStatement = `Although downsizing to ${simPackSizeLabel} improves Bottler GP/PC by ${fmtSignedPct(gpPcChangePct)}, it does not offset the ${fmtAbsPct(txnChangePct)} transaction and ${fmtAbsPct(volumePcChangePct)} physical-case decline (${caseLot} bottles/PC), leaving Net Bottler GP at ${fmtSignedPct(netBottlerGpChangePct)}.`;
+      gpStatement = `Although downsizing to ${simPackSizeLabel} improves Bottler GP/PC by ${formatSignedPct(gpPcChangePct)}, it does not offset the ${formatAbsPct(txnChangePct)} transaction and ${formatAbsPct(volumePcChangePct)} physical-case decline (${caseLotLabel}), leaving Net Bottler GP at ${formatSignedPct(netBottlerGpChangePct)}.`;
     } else if (txnChangePct >= 0 && netBottlerGpChangePct > 0) {
-      gpStatement = `Downsizing to ${simPackSizeLabel} moves transactions by ${fmtSignedPct(txnChangePct)} (${fmtSignedPct(volumePcChangePct)} physical cases at ${caseLot} bottles/PC) while Bottler GP/PC moves ${fmtSignedPct(gpPcChangePct)}, lifting Net Bottler GP by ${fmtSignedPct(netBottlerGpChangePct)}.`;
+      gpStatement = `Downsizing to ${simPackSizeLabel} moves transactions by ${formatSignedPct(txnChangePct)} (${formatSignedPct(volumePcChangePct)} physical cases at ${caseLotLabel}) while Bottler GP/PC moves ${formatSignedPct(gpPcChangePct)}, lifting Net Bottler GP by ${formatSignedPct(netBottlerGpChangePct)}.`;
     } else {
-      gpStatement = `With transactions moving ${fmtSignedPct(txnChangePct)} (${fmtSignedPct(volumePcChangePct)} physical cases at ${caseLot} bottles/PC) and Bottler GP/PC at ${fmtSignedPct(gpPcChangePct)}, Net Bottler GP declines by ${fmtAbsPct(netBottlerGpChangePct)}.`;
+      gpStatement = `With transactions moving ${formatSignedPct(txnChangePct)} (${formatSignedPct(volumePcChangePct)} physical cases at ${caseLotLabel}) and Bottler GP/PC at ${formatSignedPct(gpPcChangePct)}, Net Bottler GP declines by ${formatAbsPct(netBottlerGpChangePct)}.`;
     }
   } else {
     if (txnChangePct < 0 && gpPcChangePct > 0 && netBottlerGpChangePct > 0) {
-      gpStatement = `Despite a ${fmtAbsPct(txnChangePct)} transaction and ${fmtAbsPct(volumePcChangePct)} physical-case decline, Bottler GP/PC improves by ${fmtSignedPct(gpPcChangePct)}, resulting in a ${fmtSignedPct(netBottlerGpChangePct)} increase in Net Bottler GP.`;
+      gpStatement = `Despite a ${formatAbsPct(txnChangePct)} transaction and ${formatAbsPct(volumePcChangePct)} physical-case decline, Bottler GP/PC improves by ${formatSignedPct(gpPcChangePct)}, resulting in a ${formatSignedPct(netBottlerGpChangePct)} increase in Net Bottler GP.`;
     } else if (txnChangePct < 0 && gpPcChangePct > 0 && netBottlerGpChangePct <= 0) {
-      gpStatement = `Bottler GP/PC improves by ${fmtSignedPct(gpPcChangePct)}, but this does not offset the ${fmtAbsPct(txnChangePct)} transaction and ${fmtAbsPct(volumePcChangePct)} physical-case decline, reducing Net Bottler GP by ${fmtAbsPct(netBottlerGpChangePct)}.`;
+      gpStatement = `Bottler GP/PC improves by ${formatSignedPct(gpPcChangePct)}, but this does not offset the ${formatAbsPct(txnChangePct)} transaction and ${formatAbsPct(volumePcChangePct)} physical-case decline, reducing Net Bottler GP by ${formatAbsPct(netBottlerGpChangePct)}.`;
     } else if (txnChangePct >= 0 && netBottlerGpChangePct >= 0) {
-      gpStatement = `Transactions move ${fmtSignedPct(txnChangePct)} (${fmtSignedPct(volumePcChangePct)} physical cases) and Bottler GP/PC shifts ${fmtSignedPct(gpPcChangePct)}, delivering a ${fmtSignedPct(netBottlerGpChangePct)} increase in Net Bottler GP.`;
+      gpStatement = `Transactions move ${formatSignedPct(txnChangePct)} (${formatSignedPct(volumePcChangePct)} physical cases) and Bottler GP/PC shifts ${formatSignedPct(gpPcChangePct)}, delivering a ${formatSignedPct(netBottlerGpChangePct)} increase in Net Bottler GP.`;
     } else {
-      gpStatement = `Transactions shift ${fmtSignedPct(txnChangePct)} (${fmtSignedPct(volumePcChangePct)} physical cases) alongside a ${fmtSignedPct(gpPcChangePct)} GP/PC move, lowering Net Bottler GP by ${fmtAbsPct(netBottlerGpChangePct)}.`;
+      gpStatement = `Transactions shift ${formatSignedPct(txnChangePct)} (${formatSignedPct(volumePcChangePct)} physical cases) alongside a ${formatSignedPct(gpPcChangePct)} GP/PC move, lowering Net Bottler GP by ${formatAbsPct(netBottlerGpChangePct)}.`;
     }
   }
 
-  const gpTone: 'positive' | 'negative' | 'neutral' =
-    netBottlerGpChangePct === null
-      ? 'neutral'
-      : netBottlerGpChangePct > 0
-        ? 'positive'
-        : netBottlerGpChangePct < 0
-          ? 'negative'
-          : 'neutral';
+  const gpTone = toneForDelta(netBottlerGpChangePct);
 
   // 2. KEY PERFORMANCE IMPACT
   let perfStatement = '';
   if (txnChangePct !== null && txnChangePct < 0 && nsvChangePct !== null && nsvChangePct > 0) {
-    perfStatement = `${scopePrefix}, transactions decline by ${fmtAbsPct(txnChangePct)} and Volume (UC) by ${fmtAbsPct(volumeUcChangePct)}, while GSV increases ${fmtSignedPct(gsvChangePct)} and NSV rises by ${fmtSignedPct(nsvChangePct)}, indicating stronger revenue realization despite lower demand.`;
+    perfStatement = `${scopePrefix}, transactions decline by ${formatAbsPct(txnChangePct)} and Volume (UC) by ${formatAbsPct(volumeUcChangePct)}, while GSV increases ${formatSignedPct(gsvChangePct)} and NSV rises by ${formatSignedPct(nsvChangePct)}, indicating stronger revenue realization despite lower demand.`;
   } else if (txnChangePct !== null && txnChangePct < 0 && nsvChangePct !== null && nsvChangePct <= 0) {
-    perfStatement = `${scopePrefix}, transactions decline by ${fmtAbsPct(txnChangePct)} and Volume (UC) falls ${fmtAbsPct(volumeUcChangePct)}${changeType === 'packSize' ? ` (driven by smaller ${simPackSizeLabel} liquid content per unit)` : ''}, while GSV moves ${fmtSignedPct(gsvChangePct)} and NSV decreases by ${fmtAbsPct(nsvChangePct)}.`;
+    perfStatement = `${scopePrefix}, transactions decline by ${formatAbsPct(txnChangePct)} and Volume (UC) falls ${formatAbsPct(volumeUcChangePct)}${changeType === 'packSize' ? ` (driven by smaller ${simPackSizeLabel} liquid content per unit)` : ''}, while GSV moves ${formatSignedPct(gsvChangePct)} and NSV decreases by ${formatAbsPct(nsvChangePct)}.`;
   } else if (txnChangePct !== null && txnChangePct >= 0 && nsvChangePct !== null && nsvChangePct >= 0) {
-    perfStatement = `${scopePrefix}, transactions grow by ${fmtSignedPct(txnChangePct)} and Volume (UC) moves ${fmtSignedPct(volumeUcChangePct)}, lifting GSV by ${fmtSignedPct(gsvChangePct)} and NSV by ${fmtSignedPct(nsvChangePct)}.`;
+    perfStatement = `${scopePrefix}, transactions grow by ${formatSignedPct(txnChangePct)} and Volume (UC) moves ${formatSignedPct(volumeUcChangePct)}, lifting GSV by ${formatSignedPct(gsvChangePct)} and NSV by ${formatSignedPct(nsvChangePct)}.`;
   } else {
-    perfStatement = `${scopePrefix}, transactions change by ${fmtSignedPct(txnChangePct)} and Volume (UC) by ${fmtSignedPct(volumeUcChangePct)}, while GSV shifts ${fmtSignedPct(gsvChangePct)} and NSV moves ${fmtSignedPct(nsvChangePct)}.`;
+    perfStatement = `${scopePrefix}, transactions change by ${formatSignedPct(txnChangePct)} and Volume (UC) by ${formatSignedPct(volumeUcChangePct)}, while GSV shifts ${formatSignedPct(gsvChangePct)} and NSV moves ${formatSignedPct(nsvChangePct)}.`;
   }
 
-  const perfTone: 'positive' | 'negative' | 'neutral' =
-    nsvChangePct === null
-      ? 'neutral'
-      : nsvChangePct > 0
-        ? 'positive'
-        : nsvChangePct < 0
-          ? 'negative'
-          : 'neutral';
+  const perfTone = toneForDelta(nsvChangePct);
 
   // 3. VOLUME MOVEMENT
   const sortedSections = [...volumeSourcingSections].sort((a, b) => b.pct - a.pct);
@@ -975,42 +850,41 @@ function buildBusinessSummary(params: {
     : '';
 
   let volumeStatement = '';
-  const ucDelta = simVolumeUc - baseVolumeUc;
+  const ucDelta = groupSummary.volumeUC.absChange ?? 0;
   const ucAbsStr = formatCompactNumber(Math.abs(ucDelta));
   const internalPctVal = internalSec?.pct ?? 0;
   if (ucDelta < 0) {
     if (isAllGroup && internalPctVal === 0) {
-      volumeStatement = `Net Volume (UC) declines by ${ucAbsStr} UC (${fmtAbsPct(volumeUcChangePct)}), with intra-portfolio CCI transfers netted to 0%; net outflow goes to ${topDriver?.title ?? 'Competition'} (${topDriver?.pct ?? 0}%${topSkuNote}) and ${secondDriver?.title ?? 'Other'} (${secondDriver?.pct ?? 0}%).`;
+      volumeStatement = `Net Volume (UC) declines by ${ucAbsStr} UC (${formatAbsPct(volumeUcChangePct)}), with intra-portfolio CCI transfers netted to 0%; net outflow goes to ${topDriver?.title ?? 'Competition'} (${topDriver?.pct ?? 0}%${topSkuNote}) and ${secondDriver?.title ?? 'Other'} (${secondDriver?.pct ?? 0}%).`;
     } else if (nettedIntraGroupUc > 0) {
-      volumeStatement = `Net Volume (UC) for ${brandScopeLabel} declines by ${ucAbsStr} UC (${fmtAbsPct(volumeUcChangePct)}); loss shifts to ${topDriver?.title ?? 'Competition'} (${topDriver?.pct ?? 0}%${topSkuNote}), ${secondDriver?.title ?? 'Other'} (${secondDriver?.pct ?? 0}%), and ${thirdDriver?.title ?? 'Internal Sourcing'} (${thirdDriver?.pct ?? 0}%).`;
+      volumeStatement = `Net Volume (UC) for ${brandScopeLabel} declines by ${ucAbsStr} UC (${formatAbsPct(volumeUcChangePct)}); loss shifts to ${topDriver?.title ?? 'Competition'} (${topDriver?.pct ?? 0}%${topSkuNote}), ${secondDriver?.title ?? 'Other'} (${secondDriver?.pct ?? 0}%), and ${thirdDriver?.title ?? 'Internal Sourcing'} (${thirdDriver?.pct ?? 0}%).`;
     } else {
-      volumeStatement = `The ${fmtAbsPct(volumeUcChangePct)} Volume (UC) loss (${ucAbsStr} UC) is primarily sourced by ${topDriver?.title ?? 'Competition'} at ${topDriver?.pct ?? 0}%${topSkuNote}, followed by ${secondDriver?.title ?? 'Internal Sourcing'} (${secondDriver?.pct ?? 0}%) and ${thirdDriver?.title ?? 'Other'} (${thirdDriver?.pct ?? 0}%).`;
+      volumeStatement = `The ${formatAbsPct(volumeUcChangePct)} Volume (UC) loss (${ucAbsStr} UC) is primarily sourced by ${topDriver?.title ?? 'Competition'} at ${topDriver?.pct ?? 0}%${topSkuNote}, followed by ${secondDriver?.title ?? 'Internal Sourcing'} (${secondDriver?.pct ?? 0}%) and ${thirdDriver?.title ?? 'Other'} (${thirdDriver?.pct ?? 0}%).`;
     }
   } else if (ucDelta > 0) {
     if (isAllGroup && internalPctVal === 0) {
-      volumeStatement = `Net Volume (UC) grows by +${ucAbsStr} UC (+${fmtAbsPct(volumeUcChangePct)}), with intra-portfolio CCI transfers netted to 0% and incremental gains driven by ${topDriver?.title ?? 'Competition'} (${topDriver?.pct ?? 0}%${topSkuNote}) and ${secondDriver?.title ?? 'Other'} (${secondDriver?.pct ?? 0}%).`;
+      volumeStatement = `Net Volume (UC) grows by +${ucAbsStr} UC (${formatSignedPct(volumeUcChangePct)}), with intra-portfolio CCI transfers netted to 0% and incremental gains driven by ${topDriver?.title ?? 'Competition'} (${topDriver?.pct ?? 0}%${topSkuNote}) and ${secondDriver?.title ?? 'Other'} (${secondDriver?.pct ?? 0}%).`;
     } else {
-      volumeStatement = `Net Volume (UC) increases by +${ucAbsStr} UC (+${fmtAbsPct(volumeUcChangePct)}), driven by ${topDriver?.title ?? 'Competition'} at ${topDriver?.pct ?? 0}%${topSkuNote}, with ${internalPctVal}% net transfers from outside-scope CCI packs and ${catSec?.pct ?? 0}% from Other.`;
+      volumeStatement = `Net Volume (UC) increases by +${ucAbsStr} UC (${formatSignedPct(volumeUcChangePct)}), driven by ${topDriver?.title ?? 'Competition'} at ${topDriver?.pct ?? 0}%${topSkuNote}, with ${internalPctVal}% net transfers from outside-scope CCI packs and ${catSec?.pct ?? 0}% from Other.`;
     }
   } else {
     volumeStatement = `At base settings, net Volume (UC) change is 0 UC (0.0%), with historical elasticity mix weighted toward ${topDriver?.title ?? 'Competition'} (${topDriver?.pct ?? 0}%) and ${secondDriver?.title ?? 'Other'} (${secondDriver?.pct ?? 0}%).`;
   }
 
-  const volTone: 'positive' | 'negative' | 'neutral' =
-    ucDelta > 0 ? 'positive' : ucDelta < 0 ? 'negative' : 'neutral';
+  const volTone = toneForDelta(ucDelta);
 
   // 4. VALUE CHAIN IMPACT
   let vcStatement = '';
   const bottlerPos = (netBottlerGpChangePct ?? 0) > 0;
   const systemPos = (systemGpChangePct ?? 0) > 0;
   if (bottlerPos && systemPos) {
-    vcStatement = `${scopePrefix}, Bottler GP improves by ${fmtSignedPct(netBottlerGpChangePct)} (${fmtSignedPts(bottlerGmImpactPts)} GM%) and System GP increases by ${fmtSignedPct(systemGpChangePct)} (${fmtSignedPts(systemGmImpactPts)} GM%), indicating a positive overall value chain impact.`;
+    vcStatement = `${scopePrefix}, Bottler GP improves by ${formatSignedPct(netBottlerGpChangePct)} (${formatSignedPts(bottlerGmImpactPts)} GM%), KO GP moves ${formatSignedPct(koGpChangePct)}, and System GP increases by ${formatSignedPct(systemGpChangePct)} (${formatSignedPts(systemGmImpactPts)} GM%), indicating a positive overall value chain impact.`;
   } else if (bottlerPos && !systemPos) {
-    vcStatement = `${scopePrefix}, Bottler GP improves by ${fmtSignedPct(netBottlerGpChangePct)} (${fmtSignedPts(bottlerGmImpactPts)} GM%), whereas System GP contracts by ${fmtAbsPct(systemGpChangePct)} (${fmtSignedPts(systemGmImpactPts)} GM%) due to concentrate volume sensitivity.`;
-  } else if (!bottlerPos && bottlerGmImpactPts > 0) {
-    vcStatement = `${scopePrefix}, Bottler GM% expands by ${fmtSignedPts(bottlerGmImpactPts)}, yet Net Bottler GP shifts ${fmtSignedPct(netBottlerGpChangePct)} and System GP moves ${fmtSignedPct(systemGpChangePct)} (${fmtSignedPts(systemGmImpactPts)} GM%) on lower total case volume.`;
+    vcStatement = `${scopePrefix}, Bottler GP improves by ${formatSignedPct(netBottlerGpChangePct)} (${formatSignedPts(bottlerGmImpactPts)} GM%), whereas KO GP moves ${formatSignedPct(koGpChangePct)} and System GP shifts ${formatSignedPct(systemGpChangePct)} (${formatSignedPts(systemGmImpactPts)} GM%) due to volume sensitivity.`;
+  } else if (!bottlerPos && (bottlerGmImpactPts ?? 0) > 0) {
+    vcStatement = `${scopePrefix}, Bottler GM% expands by ${formatSignedPts(bottlerGmImpactPts)}, yet Net Bottler GP shifts ${formatSignedPct(netBottlerGpChangePct)}, KO GP moves ${formatSignedPct(koGpChangePct)}, and System GP moves ${formatSignedPct(systemGpChangePct)} (${formatSignedPts(systemGmImpactPts)} GM%) on lower case volume.`;
   } else {
-    vcStatement = `${scopePrefix}, Bottler GP shifts ${fmtSignedPct(netBottlerGpChangePct)} (${fmtSignedPts(bottlerGmImpactPts)} GM%) and System GP moves ${fmtSignedPct(systemGpChangePct)} (${fmtSignedPts(systemGmImpactPts)} GM%), reflecting profitability compression across the value chain.`;
+    vcStatement = `${scopePrefix}, Bottler GP shifts ${formatSignedPct(netBottlerGpChangePct)} (${formatSignedPts(bottlerGmImpactPts)} GM%), KO GP moves ${formatSignedPct(koGpChangePct)}, and System GP moves ${formatSignedPct(systemGpChangePct)} (${formatSignedPts(systemGmImpactPts)} GM%), reflecting profitability compression across the value chain.`;
   }
 
   const vcTone: 'positive' | 'negative' | 'neutral' =
@@ -1032,31 +906,31 @@ function buildBusinessSummary(params: {
     if (bottlerPos && systemPos) {
       recStatement =
         internalPct >= 25
-          ? `Evaluate a targeted ${simPackSizeLabel} @ ₹${newPrice} rollout for ${brandScopeLabel}, as Bottler GP (${fmtSignedPct(netBottlerGpChangePct)}) and System GP (${fmtSignedPct(systemGpChangePct)}) improve but internal cannibalization remains significant (${internalPct}%).`
-          : `Consider proceeding with downsizing to ${simPackSizeLabel} @ ₹${newPrice} for ${brandScopeLabel}, as Bottler GP (${fmtSignedPct(netBottlerGpChangePct)}) and System GP (${fmtSignedPct(systemGpChangePct)}) both expand.`;
+          ? `Evaluate a targeted ${simPackSizeLabel} @ ₹${newPrice} rollout for ${brandScopeLabel}, as Bottler GP (${formatSignedPct(netBottlerGpChangePct)}) and System GP (${formatSignedPct(systemGpChangePct)}) improve but internal cannibalization remains significant (${internalPct}%).`
+          : `Consider proceeding with downsizing to ${simPackSizeLabel} @ ₹${newPrice} for ${brandScopeLabel}, as Bottler GP (${formatSignedPct(netBottlerGpChangePct)}) and System GP (${formatSignedPct(systemGpChangePct)}) both expand.`;
       recTone = internalPct >= 25 ? 'neutral' : 'positive';
     } else if (bottlerPos && !systemPos) {
-      recStatement = `Evaluate a selective ${simPackSizeLabel} @ ₹${newPrice} deployment for ${brandScopeLabel}; Net Bottler GP rises ${fmtSignedPct(netBottlerGpChangePct)}, but System GP dips ${fmtSignedPct(systemGpChangePct)} and ${compPct}% competitive outflow requires outlet targeting.`;
+      recStatement = `Evaluate a selective ${simPackSizeLabel} @ ₹${newPrice} deployment for ${brandScopeLabel}; Net Bottler GP rises ${formatSignedPct(netBottlerGpChangePct)}, but System GP dips ${formatSignedPct(systemGpChangePct)} and ${compPct}% competitive outflow requires outlet targeting.`;
       recTone = 'neutral';
     } else {
-      recStatement = `Reassess the ${basePackSizeLabel} → ${simPackSizeLabel} @ ₹${newPrice} downsizing for ${brandScopeLabel}, as volume changes (${fmtSignedPct(txnChangePct)} txns, ${fmtSignedPct(volumeUcChangePct)} UC) do not compensate for lower Net Bottler GP (${fmtSignedPct(netBottlerGpChangePct)}) and System GP (${fmtSignedPct(systemGpChangePct)})${brandGroup && brandGroup !== 'TS' ? '; test focusing on higher-equity TS instead' : ''}.`;
+      recStatement = `Reassess the ${basePackSizeLabel} → ${simPackSizeLabel} @ ₹${newPrice} downsizing for ${brandScopeLabel}, as volume changes (${formatSignedPct(txnChangePct)} txns, ${formatSignedPct(volumeUcChangePct)} UC) do not compensate for lower Net Bottler GP (${formatSignedPct(netBottlerGpChangePct)}) and System GP (${formatSignedPct(systemGpChangePct)})${brandGroup && brandGroup !== 'TS' ? '; test focusing on higher-equity TS instead' : ''}.`;
       recTone = 'negative';
     }
   } else {
     if (bottlerPos && systemPos && nsvPos) {
       recStatement =
         internalPct >= 30 || compPct >= 42
-          ? `Consider proceeding with the ${basePackSizeLabel} price increase (₹${currentPrice} → ₹${newPrice}) for ${brandScopeLabel}, as Bottler GP (${fmtSignedPct(netBottlerGpChangePct)}), NSV (${fmtSignedPct(nsvChangePct)}), and System GP (${fmtSignedPct(systemGpChangePct)}) improve while managing ${compPct}% competitive switching.`
-          : `Consider proceeding with the ${basePackSizeLabel} price increase (₹${currentPrice} → ₹${newPrice}) for ${brandScopeLabel}, as Bottler GP (${fmtSignedPct(netBottlerGpChangePct)}) and System GP (${fmtSignedPct(systemGpChangePct)}) improve despite moderate transaction losses (${fmtSignedPct(txnChangePct)}).`;
+          ? `Consider proceeding with the ${basePackSizeLabel} price increase (₹${currentPrice} → ₹${newPrice}) for ${brandScopeLabel}, as Bottler GP (${formatSignedPct(netBottlerGpChangePct)}), NSV (${formatSignedPct(nsvChangePct)}), and System GP (${formatSignedPct(systemGpChangePct)}) improve while managing ${compPct}% competitive switching.`
+          : `Consider proceeding with the ${basePackSizeLabel} price increase (₹${currentPrice} → ₹${newPrice}) for ${brandScopeLabel}, as Bottler GP (${formatSignedPct(netBottlerGpChangePct)}) and System GP (${formatSignedPct(systemGpChangePct)}) improve despite moderate transaction losses (${formatSignedPct(txnChangePct)}).`;
       recTone = 'positive';
     } else if (bottlerPos && !systemPos) {
-      recStatement = `Evaluate a targeted ${basePackSizeLabel} price increase to ₹${newPrice} for ${brandScopeLabel}: Net Bottler GP expands (${fmtSignedPct(netBottlerGpChangePct)}), but System GP (${fmtSignedPct(systemGpChangePct)}) and ${compPct}% competitive switching call for selective account execution.`;
+      recStatement = `Evaluate a targeted ${basePackSizeLabel} price increase to ₹${newPrice} for ${brandScopeLabel}: Net Bottler GP expands (${formatSignedPct(netBottlerGpChangePct)}), but System GP (${formatSignedPct(systemGpChangePct)}) and ${compPct}% competitive switching call for selective account execution.`;
       recTone = 'neutral';
     } else if (bottlerPos) {
-      recStatement = `Evaluate a targeted rollout for ${brandScopeLabel} at ₹${newPrice}, as Bottler GP gains (${fmtSignedPct(netBottlerGpChangePct)}) are offset by NSV contraction (${fmtSignedPct(nsvChangePct)}) and ${compPct}% competitive leakage.`;
+      recStatement = `Evaluate a targeted rollout for ${brandScopeLabel} at ₹${newPrice}, as Bottler GP gains (${formatSignedPct(netBottlerGpChangePct)}) are offset by NSV contraction (${formatSignedPct(nsvChangePct)}) and ${compPct}% competitive leakage.`;
       recTone = 'neutral';
     } else {
-      recStatement = `Reassess the ₹${currentPrice} → ₹${newPrice} price increase for ${brandScopeLabel}, as demand loss (${fmtSignedPct(txnChangePct)} txns) outweighs GP/PC gains and lowers both Net Bottler GP (${fmtSignedPct(netBottlerGpChangePct)}) and System GP (${fmtSignedPct(systemGpChangePct)}).`;
+      recStatement = `Reassess the ₹${currentPrice} → ₹${newPrice} price increase for ${brandScopeLabel}, as demand loss (${formatSignedPct(txnChangePct)} txns) outweighs GP/PC gains and lowers both Net Bottler GP (${formatSignedPct(netBottlerGpChangePct)}) and System GP (${formatSignedPct(systemGpChangePct)}).`;
       recTone = 'negative';
     }
   }
@@ -1067,9 +941,9 @@ function buildBusinessSummary(params: {
       heading: '1. GP Impact',
       statement: gpStatement,
       highlights: [
-        `Txns ${fmtSignedPct(txnChangePct)}`,
-        `GP/PC ${fmtSignedPct(gpPcChangePct)}`,
-        `Bottler GP ${fmtSignedPct(netBottlerGpChangePct)}`,
+        `Txns ${formatSignedPct(txnChangePct)}`,
+        `GP/PC ${formatSignedPct(gpPcChangePct)}`,
+        `Bottler GP ${formatSignedPct(netBottlerGpChangePct)}`,
       ],
       tone: gpTone,
     },
@@ -1078,10 +952,10 @@ function buildBusinessSummary(params: {
       heading: '2. Key Performance Impact',
       statement: perfStatement,
       highlights: [
-        `Txns ${fmtSignedPct(txnChangePct)}`,
-        `Vol UC ${fmtSignedPct(volumeUcChangePct)}`,
-        `GSV ${fmtSignedPct(gsvChangePct)}`,
-        `NSV ${fmtSignedPct(nsvChangePct)}`,
+        `Txns ${formatSignedPct(txnChangePct)}`,
+        `Vol UC ${formatSignedPct(volumeUcChangePct)}`,
+        `GSV ${formatSignedPct(gsvChangePct)}`,
+        `NSV ${formatSignedPct(nsvChangePct)}`,
       ],
       tone: perfTone,
     },
@@ -1101,10 +975,10 @@ function buildBusinessSummary(params: {
       heading: '4. Value Chain Impact',
       statement: vcStatement,
       highlights: [
-        `Bottler GP ${fmtSignedPct(netBottlerGpChangePct)}`,
-        `Bottler GM ${fmtSignedPts(bottlerGmImpactPts)}`,
-        `System GP ${fmtSignedPct(systemGpChangePct)}`,
-        `System GM ${fmtSignedPts(systemGmImpactPts)}`,
+        `Bottler GP ${formatSignedPct(netBottlerGpChangePct)}`,
+        `KO GP ${formatSignedPct(koGpChangePct)}`,
+        `System GP ${formatSignedPct(systemGpChangePct)}`,
+        `System GM ${formatSignedPts(systemGmImpactPts)}`,
       ],
       tone: vcTone,
     },
@@ -1128,12 +1002,7 @@ function buildExecutiveSummary(params: {
   simPackSizeLabel: string;
   currentPrice: number;
   newPrice: number;
-  transactionImpactPct: number;
-  volumeUcImpactPct: number;
-  nsvImpactPct: number;
-  bottlerGpImpactPct: number;
-  bottlerGmImpactPts: number;
-  systemGpImpactPct: number;
+  groupSummary: GroupKpiSummary;
   volumeSourcingSections: VolumeSourcingSection[];
 }): ExecutiveSummaryData {
   const {
@@ -1144,26 +1013,25 @@ function buildExecutiveSummary(params: {
     simPackSizeLabel,
     currentPrice,
     newPrice,
-    transactionImpactPct,
-    volumeUcImpactPct,
-    nsvImpactPct,
-    bottlerGpImpactPct,
-    bottlerGmImpactPts,
-    systemGpImpactPct,
+    groupSummary,
     volumeSourcingSections,
   } = params;
-
-  const fmtPct = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
-  const fmtPts = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)} pts`;
 
   const internalPct =
     volumeSourcingSections.find((s) => s.key === 'internal')?.pct ?? 0;
   const compPct =
     volumeSourcingSections.find((s) => s.key === 'competition')?.pct ?? 0;
 
-  const bottlerPos = bottlerGpImpactPct > 0;
-  const systemPos = systemGpImpactPct > 0;
-  const nsvPos = nsvImpactPct > 0;
+  const bottlerGpImpactPct = groupSummary.bottlerGP.pctChange;
+  const systemGpImpactPct = groupSummary.systemGP.pctChange;
+  const nsvImpactPct = groupSummary.nsv.pctChange;
+  const transactionImpactPct = groupSummary.transactions.pctChange;
+  const volumeUcImpactPct = groupSummary.volumeUC.pctChange;
+  const bottlerGmImpactPts = groupSummary.bottlerGMPercent.absChange;
+
+  const bottlerPos = (bottlerGpImpactPct ?? 0) > 0;
+  const systemPos = (systemGpImpactPct ?? 0) > 0;
+  const nsvPos = (nsvImpactPct ?? 0) > 0;
 
   if (changeType === 'packSize') {
     const objectiveLabel = `Pack Size Change · ${brandScopeLabel} (${basePackSizeLabel} → ${simPackSizeLabel})`;
@@ -1177,7 +1045,7 @@ function buildExecutiveSummary(params: {
           : `Downsizing to ${simPackSizeLabel} at ₹${newPrice} profitably preserves the price point across the value chain.`,
         decisionLabel: heavyCannib ? 'Targeted Rollout' : 'Proceed',
         decisionTone: heavyCannib ? 'neutral' : 'positive',
-        keyFinding: `Lower per-unit content expands Bottler GM% (${fmtPts(bottlerGmImpactPts)}) and grows both Bottler and System GP despite softer liquid volume (${fmtPct(volumeUcImpactPct)}).`,
+        keyFinding: `Lower per-unit content expands Bottler GM% (${formatSignedPts(bottlerGmImpactPts)}) and grows both Bottler and System GP despite softer liquid volume (${formatSignedPct(volumeUcImpactPct)}).`,
         businessImplication: heavyCannib
           ? `Unit economics strengthen, yet ${internalPct}% internal sourcing could erode larger-pack sales if rolled out indiscriminately.`
           : `Holding the ₹${newPrice} shelf price protects transaction affordability while improving overall margin structure.`,
@@ -1193,7 +1061,7 @@ function buildExecutiveSummary(params: {
         headline: `Bottler profitability improves, but System GP turns negative on lower case throughput.`,
         decisionLabel: 'Selective Test',
         decisionTone: 'neutral',
-        keyFinding: `Downsizing to ${simPackSizeLabel} raises Bottler GP (${fmtPct(bottlerGpImpactPct)}), whereas System GP contracts (${fmtPct(systemGpImpactPct)}) on reduced transaction volume.`,
+        keyFinding: `Downsizing to ${simPackSizeLabel} raises Bottler GP (${formatSignedPct(bottlerGpImpactPct)}), whereas System GP contracts (${formatSignedPct(systemGpImpactPct)}) on reduced transaction volume.`,
         businessImplication: `Value shifts toward the bottler without growing total system profit, creating misalignment with concentrate volume goals.`,
         recommendedAction: `Restrict testing to margin-pressured territories and defend price-sensitive accounts facing ${compPct}% competitive outflow.`,
       };
@@ -1204,7 +1072,7 @@ function buildExecutiveSummary(params: {
       headline: `Blanket downsizing destroys profit because lower case volume outweighs per-pack savings.`,
       decisionLabel: 'Reassess',
       decisionTone: 'negative',
-      keyFinding: `Both Bottler GP (${fmtPct(bottlerGpImpactPct)}) and System GP (${fmtPct(systemGpImpactPct)}) decline as demand contraction erodes fixed-cost recovery.`,
+      keyFinding: `Both Bottler GP (${formatSignedPct(bottlerGpImpactPct)}) and System GP (${formatSignedPct(systemGpImpactPct)}) decline as demand contraction erodes fixed-cost recovery.`,
       businessImplication: `Reducing pack size risks shopper value perception and competitive leakage without delivering compensatory earnings.`,
       recommendedAction:
         brandGroup && brandGroup !== 'TS'
@@ -1222,7 +1090,7 @@ function buildExecutiveSummary(params: {
       headline: `Higher price realization outweighs volume elasticity to grow revenue and total profit.`,
       decisionLabel: 'Proceed',
       decisionTone: 'positive',
-      keyFinding: `Moving to ₹${newPrice} lifts NSV (${fmtPct(nsvImpactPct)}), Bottler GP (${fmtPct(bottlerGpImpactPct)}), and System GP (${fmtPct(systemGpImpactPct)}) despite moderate demand drop (${fmtPct(transactionImpactPct)}).`,
+      keyFinding: `Moving to ₹${newPrice} lifts NSV (${formatSignedPct(nsvImpactPct)}), Bottler GP (${formatSignedPct(bottlerGpImpactPct)}), and System GP (${formatSignedPct(systemGpImpactPct)}) despite moderate demand drop (${formatSignedPct(transactionImpactPct)}).`,
       businessImplication:
         compPct >= 40
           ? `Financial upside is strong, though ${compPct}% competitive switching warrants disciplined post-increase tracking.`
@@ -1240,7 +1108,7 @@ function buildExecutiveSummary(params: {
       headline: `Price-up boosts Bottler earnings, but lower unit volume compresses System GP.`,
       decisionLabel: 'Targeted Rollout',
       decisionTone: 'neutral',
-      keyFinding: `Higher realization lifts Bottler GP (${fmtPct(bottlerGpImpactPct)}), yet transaction loss (${fmtPct(transactionImpactPct)}) pushes System GP negative (${fmtPct(systemGpImpactPct)}).`,
+      keyFinding: `Higher realization lifts Bottler GP (${formatSignedPct(bottlerGpImpactPct)}), yet transaction loss (${formatSignedPct(transactionImpactPct)}) pushes System GP negative (${formatSignedPct(systemGpImpactPct)}).`,
       businessImplication: `Over-indexing on shelf price gains at the expense of case volume risks franchise reach and long-term share.`,
       recommendedAction: `Apply ₹${newPrice} selectively in low-elasticity channels while preserving ₹${currentPrice} entry points where rivals undercut.`,
     };
@@ -1252,7 +1120,7 @@ function buildExecutiveSummary(params: {
       headline: `Bottler GP improves, but revenue contraction limits broad pricing upside.`,
       decisionLabel: 'Selective Test',
       decisionTone: 'neutral',
-      keyFinding: `Margin expansion supports Bottler GP (${fmtPct(bottlerGpImpactPct)}), while NSV slips (${fmtPct(nsvImpactPct)}) on softer demand.`,
+      keyFinding: `Margin expansion supports Bottler GP (${formatSignedPct(bottlerGpImpactPct)}), while NSV slips (${formatSignedPct(nsvImpactPct)}) on softer demand.`,
       businessImplication: `Pursuing pure price realization sacrifices top-line scale and increases vulnerability to lower-price alternatives.`,
       recommendedAction: `Limit ₹${newPrice} to inelastic outlets and pair price execution with targeted promotional support to stabilize revenue.`,
     };
@@ -1263,7 +1131,7 @@ function buildExecutiveSummary(params: {
     headline: `Demand loss outweighs unit price gains, eroding both revenue and value-chain profit.`,
     decisionLabel: 'Reassess',
     decisionTone: 'negative',
-    keyFinding: `Price elasticity drives a sharp contraction in transactions (${fmtPct(transactionImpactPct)}), pulling down Bottler GP (${fmtPct(bottlerGpImpactPct)}) and System GP (${fmtPct(systemGpImpactPct)}).`,
+    keyFinding: `Price elasticity drives a sharp contraction in transactions (${formatSignedPct(transactionImpactPct)}), pulling down Bottler GP (${formatSignedPct(bottlerGpImpactPct)}) and System GP (${formatSignedPct(systemGpImpactPct)}).`,
     businessImplication: `Broadly moving to ₹${newPrice} risks accelerating shopper switching without protecting overall profitability.`,
     recommendedAction: `Hold the ₹${currentPrice} price point for ${brandScopeLabel} and explore smaller pack-price architecture or cost optimizations.`,
   };
@@ -1275,165 +1143,140 @@ export function computeSimulation(
 ): SimulationResult {
   const newPrice = snapToTestedPrice(sku, requestedPrice);
   const currentPrice = sku.shelfPrice;
-  const priceChangePct = Number(
-    (((newPrice - currentPrice) / currentPrice) * 100).toFixed(1)
-  );
+  const priceChangePct =
+    currentPrice > 0 ? ((newPrice - currentPrice) / currentPrice) * 100 : null;
 
   const point =
     sku.curvePoints.find((c) => c.price === newPrice) ??
     sku.curvePoints.find((c) => c.price === currentPrice) ??
     sku.curvePoints[0];
 
+  // Existing demand-response simulation output (transactions) preserved identically
+  const LAKH = 100_000;
+  const packSizeMl = Math.round(sku.sizeLitres * 1000);
+  const baseTransactions = sku.baseVolumeLakh * LAKH;
+  const simTransactions = baseTransactions * (1 + point.volumePct / 100);
+  const lyTransactions = sku.lyVolumeLakh * LAKH;
+
+  // Delegate ALL financial KPI calculations to the single canonical KPI engine
+  const skuResult = calculateSkuScenarioComparison({
+    skuId: sku.id,
+    rawBrand: sku.brand,
+    basePackMl: packSizeMl,
+    simulatedPackMl: packSizeMl,
+    baseMRP: currentPrice,
+    simulatedMRP: newPrice,
+    baseTransactions,
+    simulatedTransactions: simTransactions,
+    geography: sku.state,
+    period: 'Avg Month',
+  });
+
+  const baseAssumptions = getAssumptionsForSkuPack(sku.id, packSizeMl);
+  const lyTotals = calculateSkuScenarioTotals({
+    transactions: lyTransactions,
+    mrpPerBottle: currentPrice,
+    assumptions: baseAssumptions,
+  });
+
+  const canonicalPayload = buildCanonicalSimulationPayload({
+    scenarioId: sku.id,
+    type: 'PRICE_CHANGE',
+    brandGroup: skuResult.brandGroup,
+    basePackMl: packSizeMl,
+    simulatedPackMl: packSizeMl,
+    baseMRP: currentPrice,
+    simulatedMRP: newPrice,
+    geography: sku.state,
+    period: 'Avg Month',
+    skuResults: [skuResult],
+  });
+
+  const gs = canonicalPayload.groupSummary;
+
   const baseVolumeLakh = sku.baseVolumeLakh;
-  const simVolumeLakh = Number(
-    (baseVolumeLakh * (1 + point.volumePct / 100)).toFixed(1)
-  );
-  const volumeDeltaLakh = Number((simVolumeLakh - baseVolumeLakh).toFixed(1));
+  const simVolumeLakh = simTransactions / LAKH;
+  const volumeDeltaLakh = simVolumeLakh - baseVolumeLakh;
 
-  const baseNsvLakh = sku.baseNsvLakh;
-  const simNsvLakh = Number(
-    (baseNsvLakh * (1 + point.nsvPct / 100)).toFixed(1)
-  );
-  const nsvDeltaLakh = Number((simNsvLakh - baseNsvLakh).toFixed(1));
+  const baseNsvInr = gs.nsv.base ?? 0;
+  const simNsvInr = gs.nsv.simulated ?? 0;
+  const nsvDeltaInr = gs.nsv.absChange ?? 0;
 
-  const baseGpLakh = sku.baseGpLakh;
-  const simGpLakh = Number(
-    (baseGpLakh * (1 + point.gpPct / 100)).toFixed(1)
-  );
-  const gpDeltaLakh = Number((simGpLakh - baseGpLakh).toFixed(1));
+  const baseGsvInr = gs.gsv.base ?? 0;
+  const simGsvInr = gs.gsv.simulated ?? 0;
+  const gsvDeltaInr = gs.gsv.absChange ?? 0;
 
-  const baseMarginPct = sku.baseMarginPct;
-  const simMarginPct =
-    simNsvLakh > 0
-      ? Number(((simGpLakh / simNsvLakh) * 100).toFixed(1))
-      : baseMarginPct;
-  const marginImpactPts = Number((simMarginPct - baseMarginPct).toFixed(1));
+  const baseBottlerGpInr = gs.bottlerGP.base ?? 0;
+  const simBottlerGpInr = gs.bottlerGP.simulated ?? 0;
+  const bottlerGpDeltaInr = gs.bottlerGP.absChange ?? 0;
 
-  const priceRealisationImpact = Number(
-    (baseNsvLakh * ((newPrice - currentPrice) / currentPrice)).toFixed(1)
-  );
-  const volumeElasticityImpact = Number(
-    (gpDeltaLakh - priceRealisationImpact).toFixed(1)
-  );
+  const baseCciGpInr = gs.koGP.base ?? 0;
+  const simCciGpInr = gs.koGP.simulated ?? 0;
+  const cciGpDeltaInr = gs.koGP.absChange ?? 0;
+
+  const baseSystemGpInr = gs.systemGP.base ?? 0;
+  const simSystemGpInr = gs.systemGP.simulated ?? 0;
+  const systemGpDeltaInr = gs.systemGP.absChange ?? 0;
+
+  const baseVolumeUc = gs.volumeUC.base ?? 0;
+  const simVolumeUc = gs.volumeUC.simulated ?? 0;
+  const volumeUcDelta = gs.volumeUC.absChange ?? 0;
+
+  const baseVolumePc = gs.volumePC.base ?? 0;
+  const simVolumePc = gs.volumePC.simulated ?? 0;
+  const volumePcDelta = gs.volumePC.absChange ?? 0;
+
+  const transactionDelta = gs.transactions.absChange ?? 0;
+
+  const baseNsvLakh = baseNsvInr / LAKH;
+  const simNsvLakh = simNsvInr / LAKH;
+  const nsvDeltaLakh = nsvDeltaInr / LAKH;
+
+  const baseGpLakh = baseBottlerGpInr / LAKH;
+  const simGpLakh = simBottlerGpInr / LAKH;
+  const gpDeltaLakh = bottlerGpDeltaInr / LAKH;
+
+  // Waterfall decompositions derived strictly from canonical Bottler GP & NSV
+  const priceRealInr =
+    currentPrice > 0 ? baseNsvInr * ((newPrice - currentPrice) / currentPrice) : 0;
+  const volElastInr = bottlerGpDeltaInr - priceRealInr;
+  const ownShareRatio = sku.switching.ownSkusPct / 100;
+  const crossSkuInr = -volElastInr * ownShareRatio * 0.55;
 
   const skuWaterfall: WaterfallStep[] = [
     { label: 'Base Scenario GP', value: baseGpLakh, type: 'total' },
     {
       label: 'Price realisation',
-      value: priceRealisationImpact,
-      type: priceRealisationImpact >= 0 ? 'positive' : 'negative',
+      value: priceRealInr / LAKH,
+      type: priceRealInr >= 0 ? 'positive' : 'negative',
     },
     {
       label: 'Volume elasticity',
-      value: volumeElasticityImpact,
-      type: volumeElasticityImpact >= 0 ? 'positive' : 'negative',
+      value: volElastInr / LAKH,
+      type: volElastInr >= 0 ? 'positive' : 'negative',
     },
     { label: 'Simulated Scenario GP', value: simGpLakh, type: 'total' },
   ];
 
-  const ownShareRatio = sku.switching.ownSkusPct / 100;
-  const crossSkuEffect = Number(
-    (-volumeElasticityImpact * ownShareRatio * 0.55).toFixed(1)
-  );
-  const portfolioSimGp = Number((simGpLakh + crossSkuEffect).toFixed(1));
   const portfolioWaterfall: WaterfallStep[] = [
     { label: 'Base Scenario GP', value: baseGpLakh, type: 'total' },
     {
       label: 'Price realisation',
-      value: priceRealisationImpact,
-      type: priceRealisationImpact >= 0 ? 'positive' : 'negative',
+      value: priceRealInr / LAKH,
+      type: priceRealInr >= 0 ? 'positive' : 'negative',
     },
     {
       label: 'Volume elasticity',
-      value: volumeElasticityImpact,
-      type: volumeElasticityImpact >= 0 ? 'positive' : 'negative',
+      value: volElastInr / LAKH,
+      type: volElastInr >= 0 ? 'positive' : 'negative',
     },
     {
       label: 'Own-SKU mix',
-      value: crossSkuEffect,
-      type: crossSkuEffect >= 0 ? 'positive' : 'negative',
+      value: crossSkuInr / LAKH,
+      type: crossSkuInr >= 0 ? 'positive' : 'negative',
     },
-    { label: 'Portfolio GP', value: portfolioSimGp, type: 'total' },
+    { label: 'Portfolio GP', value: (simBottlerGpInr + crossSkuInr) / LAKH, type: 'total' },
   ];
-
-  // --- Convert to raw units & compute full 9-KPI suite (B / M / K) ---
-  const LAKH = 100_000;
-  const LITRES_PER_UC = 5.67812;
-  const bottlesPerPc = sku.pack === 'PET 2.25L' ? 9 : 24;
-  const GSV_TO_NSV_RATIO = 1.16;
-
-  // 1. Transaction (consumer unit transactions)
-  const baseTransactions = Math.round(baseVolumeLakh * LAKH);
-  const simTransactions = Math.round(
-    baseVolumeLakh * LAKH * (1 + point.volumePct / 100)
-  );
-  const lyTransactions = Math.round(sku.lyVolumeLakh * LAKH);
-  const transactionDelta = simTransactions - baseTransactions;
-  const transactionImpactPct = point.volumePct;
-
-  // 2. Volume UC (Unit Cases = 5.67812 L each)
-  const baseVolumeUc = Math.round((baseTransactions * sku.sizeLitres) / LITRES_PER_UC);
-  const simVolumeUc = Math.round((simTransactions * sku.sizeLitres) / LITRES_PER_UC);
-  const lyVolumeUc = Math.round((lyTransactions * sku.sizeLitres) / LITRES_PER_UC);
-  const volumeUcDelta = simVolumeUc - baseVolumeUc;
-  const volumeUcImpactPct = point.volumePct;
-
-  // 3. Volume PC (Physical Cases)
-  const baseVolumePc = Math.round(baseTransactions / bottlesPerPc);
-  const simVolumePc = Math.round(simTransactions / bottlesPerPc);
-  const lyVolumePc = Math.round(lyTransactions / bottlesPerPc);
-  const volumePcDelta = simVolumePc - baseVolumePc;
-  const volumePcImpactPct = point.volumePct;
-
-  // 4. GSV & 5. NSV (in raw INR)
-  const baseNsvInr = Math.round(baseNsvLakh * LAKH);
-  const simNsvInr = Math.round(simNsvLakh * LAKH);
-  const lyNsvInr = Math.round(sku.lyNsvLakh * LAKH);
-  const nsvDeltaInr = simNsvInr - baseNsvInr;
-
-  const baseGsvInr = Math.round(baseNsvInr * GSV_TO_NSV_RATIO);
-  const simGsvInr = Math.round(simNsvInr * GSV_TO_NSV_RATIO);
-  const lyGsvInr = Math.round(lyNsvInr * GSV_TO_NSV_RATIO);
-  const gsvDeltaInr = simGsvInr - baseGsvInr;
-  const gsvImpactPct = point.nsvPct;
-
-  // 6. Bottler GP & 7. Bottler GM%
-  const baseBottlerGpInr = Math.round(baseGpLakh * LAKH);
-  const simBottlerGpInr = Math.round(simGpLakh * LAKH);
-  const lyBottlerGpInr = Math.round(sku.lyGpLakh * LAKH);
-  const bottlerGpDeltaInr = simBottlerGpInr - baseBottlerGpInr;
-  const bottlerGpImpactPct = point.gpPct;
-
-  const baseBottlerGmPct = baseMarginPct;
-  const simBottlerGmPct = simMarginPct;
-  const bottlerGmImpactPts = marginImpactPts;
-
-  // 8. System GP & 9. System GM% (Bottler GP + TCCC Concentrate/System GP)
-  const baseConcGpInr = Math.round(baseNsvInr * 0.195);
-  const concPerTxn = baseTransactions > 0 ? baseConcGpInr / baseTransactions : 0;
-  const priceIncidenceFactor = 1 + ((newPrice - currentPrice) / currentPrice) * 0.25;
-  const simConcGpInr = Math.round(simTransactions * concPerTxn * priceIncidenceFactor);
-  const lyConcGpInr = Math.round(lyNsvInr * 0.195);
-
-  const baseSystemGpInr = baseBottlerGpInr + baseConcGpInr;
-  const simSystemGpInr = simBottlerGpInr + simConcGpInr;
-  const lySystemGpInr = lyBottlerGpInr + lyConcGpInr;
-  const systemGpDeltaInr = simSystemGpInr - baseSystemGpInr;
-  const systemGpImpactPct =
-    baseSystemGpInr > 0
-      ? Number((((simSystemGpInr - baseSystemGpInr) / baseSystemGpInr) * 100).toFixed(1))
-      : 0;
-
-  const baseSystemGmPct =
-    baseNsvInr > 0 ? Number(((baseSystemGpInr / baseNsvInr) * 100).toFixed(1)) : 0;
-  const simSystemGmPct =
-    simNsvInr > 0 ? Number(((simSystemGpInr / simNsvInr) * 100).toFixed(1)) : 0;
-  const systemGmImpactPts = Number((simSystemGmPct - baseSystemGmPct).toFixed(1));
-
-  // INR Waterfall Steps for B/M/K rendering
-  const priceRealInr = Math.round(priceRealisationImpact * LAKH);
-  const volElastInr = bottlerGpDeltaInr - priceRealInr;
-  const crossSkuInr = Math.round(crossSkuEffect * LAKH);
 
   const skuWaterfallInr: WaterfallStep[] = [
     { label: 'Base Bottler GP', value: baseBottlerGpInr, type: 'total' },
@@ -1529,63 +1372,25 @@ export function computeSimulation(
 
   const volumeSourcingSections = buildSourcingSections(
     sku,
-    transactionDelta,
-    volumeUcDelta
+    Math.round(transactionDelta),
+    Math.round(volumeUcDelta)
   );
 
-  const cciGpDeltaInr = simConcGpInr - baseConcGpInr;
-  const cciGpImpactPct =
-    baseConcGpInr > 0
-      ? Number(((cciGpDeltaInr / baseConcGpInr) * 100).toFixed(1))
-      : 0;
-
   const valueChainRows = buildValueChainRows({
-    caseLot: bottlesPerPc,
+    groupSummary: gs,
     currentPrice,
     newPrice,
-    baseSizeLitres: sku.sizeLitres,
-    simSizeLitres: sku.sizeLitres,
-    baseTransactions,
-    simTransactions,
-    baseVolumePc,
-    simVolumePc,
-    baseNsvInr,
-    simNsvInr,
-    baseCciGpInr: baseConcGpInr,
-    simCciGpInr: simConcGpInr,
-    baseBottlerGpInr,
-    simBottlerGpInr,
-    baseSystemGpInr,
-    simSystemGpInr,
-    baseBottlerGmPct,
-    simBottlerGmPct,
-    baseSystemGmPct,
-    simSystemGmPct,
   });
 
   const scenarioTitle = `${sku.name}: ₹${currentPrice} → ₹${newPrice}`;
   const insights = buildSimulationInsights({
-    scenarioTitle,
     brandScopeLabel: sku.name,
     changeType: 'price',
     basePackSizeLabel: sku.packSizeLabel,
     simPackSizeLabel: sku.packSizeLabel,
     currentPrice,
     newPrice,
-    transactionDelta,
-    transactionImpactPct,
-    volumeUcDelta,
-    volumeUcImpactPct,
-    nsvDeltaInr,
-    nsvImpactPct: point.nsvPct,
-    cciGpDeltaInr,
-    cciGpImpactPct,
-    bottlerGpDeltaInr,
-    bottlerGpImpactPct,
-    bottlerGmImpactPts,
-    systemGpDeltaInr,
-    systemGpImpactPct,
-    systemGmImpactPts,
+    groupSummary: gs,
     volumeSourcingSections,
   });
 
@@ -1596,23 +1401,7 @@ export function computeSimulation(
     simPackSizeLabel: sku.packSizeLabel,
     currentPrice,
     newPrice,
-    caseLot: bottlesPerPc,
-    baseTransactions,
-    simTransactions,
-    baseVolumeUc,
-    simVolumeUc,
-    baseVolumePc,
-    simVolumePc,
-    baseGsvInr,
-    simGsvInr,
-    baseNsvInr,
-    simNsvInr,
-    baseBottlerGpInr,
-    simBottlerGpInr,
-    bottlerGmImpactPts,
-    baseSystemGpInr,
-    simSystemGpInr,
-    systemGmImpactPts,
+    groupSummary: gs,
     volumeSourcingSections,
   });
 
@@ -1623,12 +1412,7 @@ export function computeSimulation(
     simPackSizeLabel: sku.packSizeLabel,
     currentPrice,
     newPrice,
-    transactionImpactPct,
-    volumeUcImpactPct,
-    nsvImpactPct: point.nsvPct,
-    bottlerGpImpactPct,
-    bottlerGmImpactPts,
-    systemGpImpactPct,
+    groupSummary: gs,
     volumeSourcingSections,
   });
 
@@ -1649,78 +1433,80 @@ export function computeSimulation(
     currentPrice,
     newPrice,
     priceChangePct,
-    volumeImpactPct: point.volumePct,
+    volumeImpactPct: gs.volumeUC.pctChange,
     volumeDeltaLakh,
     baseVolumeLakh,
     simVolumeLakh,
     lyVolumeLakh: sku.lyVolumeLakh,
-    nsvImpactPct: point.nsvPct,
+    nsvImpactPct: gs.nsv.pctChange,
     nsvDeltaLakh,
     baseNsvLakh,
     simNsvLakh,
-    lyNsvLakh: sku.lyNsvLakh,
-    gpImpactPct: point.gpPct,
+    lyNsvLakh: lyTotals.nsv / LAKH,
+    gpImpactPct: gs.bottlerGP.pctChange,
     gpDeltaLakh,
     baseGpLakh,
     simGpLakh,
-    lyGpLakh: sku.lyGpLakh,
-    marginImpactPts,
-    baseMarginPct,
-    simMarginPct,
+    lyGpLakh: lyTotals.bottlerGP / LAKH,
+    marginImpactPts: gs.bottlerGMPercent.absChange,
+    baseMarginPct: gs.bottlerGMPercent.base,
+    simMarginPct: gs.bottlerGMPercent.simulated,
+
+    canonicalPayload,
 
     baseTransactions,
     simTransactions,
     lyTransactions,
     transactionDelta,
-    transactionImpactPct,
+    transactionImpactPct: gs.transactions.pctChange,
 
     baseVolumeUc,
     simVolumeUc,
-    lyVolumeUc,
+    lyVolumeUc: lyTotals.volumeUC,
     volumeUcDelta,
-    volumeUcImpactPct,
+    volumeUcImpactPct: gs.volumeUC.pctChange,
 
     baseVolumePc,
     simVolumePc,
-    lyVolumePc,
+    lyVolumePc: lyTotals.volumePC,
     volumePcDelta,
-    volumePcImpactPct,
+    volumePcImpactPct: gs.volumePC.pctChange,
 
     baseGsvInr,
     simGsvInr,
-    lyGsvInr,
+    lyGsvInr: lyTotals.gsv,
     gsvDeltaInr,
-    gsvImpactPct,
+    gsvImpactPct: gs.gsv.pctChange,
 
     baseNsvInr,
     simNsvInr,
-    lyNsvInr,
+    lyNsvInr: lyTotals.nsv,
     nsvDeltaInr,
 
-    baseCciGpInr: baseConcGpInr,
-    simCciGpInr: simConcGpInr,
+    baseCciGpInr,
+    simCciGpInr,
     cciGpDeltaInr,
-    cciGpImpactPct,
+    cciGpImpactPct: gs.koGP.pctChange,
 
     baseBottlerGpInr,
     simBottlerGpInr,
-    lyBottlerGpInr,
+    lyBottlerGpInr: lyTotals.bottlerGP,
     bottlerGpDeltaInr,
-    bottlerGpImpactPct,
+    bottlerGpImpactPct: gs.bottlerGP.pctChange,
 
-    baseBottlerGmPct,
-    simBottlerGmPct,
-    bottlerGmImpactPts,
+    baseBottlerGmPct: gs.bottlerGMPercent.base,
+    simBottlerGmPct: gs.bottlerGMPercent.simulated,
+    bottlerGmImpactPts: gs.bottlerGMPercent.absChange,
 
     baseSystemGpInr,
     simSystemGpInr,
-    lySystemGpInr,
+    lySystemGpInr: lyTotals.systemGP,
     systemGpDeltaInr,
-    systemGpImpactPct,
+    systemGpImpactPct: gs.systemGP.pctChange,
 
-    baseSystemGmPct,
-    simSystemGmPct,
-    systemGmImpactPts,
+    baseSystemGmPct: gs.systemGMPercent.base,
+    simSystemGmPct: gs.systemGMPercent.simulated,
+    systemGmImpactPts: gs.systemGMPercent.absChange,
 
     salesReadVolPct: point.salesReadVolPct,
     surveyReadVolPct: point.surveyReadVolPct,
@@ -1755,14 +1541,16 @@ export const BRAND_GROUP_MAP: Record<BrandGroup, string[]> = {
 };
 
 export const BRAND_GROUP_DESC: Record<BrandGroup, string> = {
-  ALL: 'All Sparkling Brands (Coca-Cola, Fanta, Limca, Sprite, Thums Up)',
-  CFL: 'Coca-Cola, Fanta & Limca',
-  TS: 'Thums Up & Sprite',
+  ALL: getBrandGroupLabel('ALL'),
+  CFL: getBrandGroupLabel('CFL'),
+  TS: getBrandGroupLabel('TS'),
 };
 
 /**
  * Computes portfolio-calibrated scenario simulations for Q2, Q3, Q4, and Q5
- * at Brand Grouping granularity (ALL, CFL, TS) strictly from underlying SKU elasticities and P&L model.
+ * at Brand Grouping granularity (ALL, CFL, TS):
+ * - Preserves existing demand-response transactions, switching, cannibalization, and category recruitment logic.
+ * - Delegates ALL commercial, Bottler, KO, System, and aggregation KPI math to kpiCalculationEngine.ts.
  */
 export function computePresetScenario(
   stateSkus: SkuRecord[],
@@ -1776,205 +1564,200 @@ export function computePresetScenario(
   const packPool = presetId === 'q5-225l-price-up' ? largeSkus : midSkus;
   const activeGroup: BrandGroup =
     brandGroup ?? (presetId === 'q4-740-to-600-tu-sprite' ? 'TS' : 'ALL');
-  const groupBrands = BRAND_GROUP_MAP[activeGroup];
+  const groupBrandIds = new Set(getBrandGroupMembers(activeGroup));
 
-  const brandFiltered = packPool.filter((s) => groupBrands.includes(s.brand));
+  // Filter using canonical brand IDs so aliases ("Thums Up", "Thums-Up", "TU") never duplicate
+  const brandFiltered = packPool.filter((s) =>
+    groupBrandIds.has(resolveCanonicalBrandId(s.brand))
+  );
   const targetSkus = brandFiltered.length > 0 ? brandFiltered : packPool;
 
-  const anchorSku = targetSkus[0] ?? stateSkus[0];
+  // Deduplicate defensively by SKU ID
+  const uniqueTargetSkus = Array.from(
+    new Map(targetSkus.map((sku) => [sku.id, sku])).values()
+  );
+
+  const anchorSku = uniqueTargetSkus[0] ?? stateSkus[0];
   const isPackSizePreset =
     presetId === 'q3-740-to-600-all' ||
     presetId === 'q4-740-to-600-tu-sprite';
   const changeType: ChangeType = isPackSizePreset ? 'packSize' : 'price';
+  const scenarioTypeCode = isPackSizePreset ? 'PACK_SIZE_CHANGE' : 'PRICE_CHANGE';
 
-  const currentPrice =
-    presetId === 'q5-225l-price-up' ? 90 : 35;
+  const currentPrice = presetId === 'q5-225l-price-up' ? 90 : 35;
   const newPrice =
     presetId === 'q5-225l-price-up'
       ? 100
       : presetId === 'q2-740-price-up'
         ? 40
         : 35;
+
   const basePackSizeLabel = presetId === 'q5-225l-price-up' ? '2.25L' : '740ml';
-  const simPackSizeLabel =
-    presetId === 'q3-740-to-600-all' || presetId === 'q4-740-to-600-tu-sprite'
-      ? '600ml'
-      : basePackSizeLabel;
+  const simPackSizeLabel = isPackSizePreset ? '600ml' : basePackSizeLabel;
   const brandScopeLabel = activeGroup;
 
-  const baseSizeLitres = presetId === 'q5-225l-price-up' ? 2.25 : 0.74;
-  const simSizeLitres = isPackSizePreset ? 0.6 : baseSizeLitres;
-  const caseLot = presetId === 'q5-225l-price-up' ? 9 : 24;
-  const LITRES_PER_UC = 5.67812;
-  const GSV_TO_NSV_RATIO = 1.16;
+  const basePackMl = presetId === 'q5-225l-price-up' ? 2250 : 740;
+  const simPackMl = isPackSizePreset ? 600 : basePackMl;
   const LAKH = 100_000;
 
-  let baseTransactions = 0;
-  let simTransactions = 0;
   let lyTransactions = 0;
-  let baseNsvInr = 0;
-  let simNsvInr = 0;
   let lyNsvInr = 0;
-  let baseCciGpInr = 0;
-  let simCciGpInr = 0;
-  let baseBottlerGpInr = 0;
-  let simBottlerGpInr = 0;
+  let lyGsvInr = 0;
+  let lyVolumeUc = 0;
+  let lyVolumePc = 0;
   let lyBottlerGpInr = 0;
   let lySystemGpInr = 0;
 
   let weightedSalesElast = 0;
   let weightedSurveyElast = 0;
   let weightedRecElast = 0;
-  let weightedCompPct = 0;
-  let weightedOwnPct = 0;
 
-  const skuBaseAndSimPairs = targetSkus.map((sku) => {
-    const baseAtPrice = computeSimulation(sku, currentPrice);
-    let bTxns = baseAtPrice.simTransactions;
+  const skuResults: CanonicalSkuResult[] = [];
+  const skuDemandPairs: {
+    sku: SkuRecord;
+    bTxns: number;
+    sTxns: number;
+    bUc: number;
+    sUc: number;
+  }[] = [];
+
+  for (const sku of uniqueTargetSkus) {
+    // Preserve existing demand-response logic identically
+    const basePoint =
+      sku.curvePoints.find((c) => c.price === snapToTestedPrice(sku, currentPrice)) ??
+      sku.curvePoints.find((c) => c.price === sku.shelfPrice) ??
+      sku.curvePoints[0];
+    const bTxns = sku.baseVolumeLakh * LAKH * (1 + basePoint.volumePct / 100);
+
     let sTxns = 0;
-    let bNsv = baseAtPrice.simNsvInr;
-    let sNsv = 0;
-    let bCci = baseAtPrice.simCciGpInr;
-    let sCci = 0;
-    let bGp = baseAtPrice.simBottlerGpInr;
-    let sGp = 0;
-
     if (isPackSizePreset) {
       // Base is 740ml at Rs.35; Simulated is 600ml at Rs.35
-      const effectivePerLitreRatio = baseSizeLitres / simSizeLitres; // 0.74 / 0.60 = 1.2333
-      // Unchanged Rs.35 shelf price softens transaction shock vs explicit price hike
+      const effectivePerLitreRatio = basePackMl / simPackMl; // 740 / 600
       const effectivePriceFactor = 1 + (effectivePerLitreRatio - 1) * 0.42;
       const txnRatio = Math.pow(effectivePriceFactor, sku.recommendedElasticity);
-      sTxns = Math.round(bTxns * txnRatio);
-      sNsv = Math.round(bNsv * txnRatio);
-
-      // Variable packaging + liquid raw material share (~58% of Bottler mfg cost) scales down cleanly with 600ml vs 740ml
-      const baseTotalMfgInr = Math.max(0, bNsv - bGp);
-      const bPc = Math.max(1, Math.round(bTxns / caseLot));
-      const sPc = Math.max(1, Math.round(sTxns / caseLot));
-      const unitCostRatio = 0.42 + 0.58 * (simSizeLitres / baseSizeLitres);
-      const simTotalMfgInr = Math.round((baseTotalMfgInr / bPc) * unitCostRatio * sPc);
-      sGp = sNsv - simTotalMfgInr;
-      sCci = Math.round(bCci * txnRatio * 0.96);
+      sTxns = bTxns * txnRatio;
     } else {
-      const simAtNewPrice = computeSimulation(sku, newPrice);
-      sTxns = simAtNewPrice.simTransactions;
-      sNsv = simAtNewPrice.simNsvInr;
-      sGp = simAtNewPrice.simBottlerGpInr;
-      sCci = simAtNewPrice.simCciGpInr;
+      const simPoint =
+        sku.curvePoints.find((c) => c.price === snapToTestedPrice(sku, newPrice)) ??
+        basePoint;
+      sTxns = sku.baseVolumeLakh * LAKH * (1 + simPoint.volumePct / 100);
     }
 
-    const bUc = Math.round((bTxns * baseSizeLitres) / LITRES_PER_UC);
-    const sUc = Math.round((sTxns * simSizeLitres) / LITRES_PER_UC);
+    // Run canonical SKU-level financial KPI calculation (single source of truth)
+    const canonicalSkuResult = calculateSkuScenarioComparison({
+      skuId: sku.id,
+      rawBrand: sku.brand,
+      basePackMl,
+      simulatedPackMl: simPackMl,
+      baseMRP: currentPrice,
+      simulatedMRP: newPrice,
+      baseTransactions: bTxns,
+      simulatedTransactions: sTxns,
+      geography: sku.state,
+      period: 'Avg Month',
+    });
 
-    baseTransactions += bTxns;
-    simTransactions += sTxns;
-    lyTransactions += baseAtPrice.lyTransactions;
-    baseNsvInr += bNsv;
-    simNsvInr += sNsv;
-    lyNsvInr += baseAtPrice.lyNsvInr;
-    baseCciGpInr += bCci;
-    simCciGpInr += sCci;
-    baseBottlerGpInr += bGp;
-    simBottlerGpInr += sGp;
-    lyBottlerGpInr += baseAtPrice.lyBottlerGpInr;
-    lySystemGpInr += baseAtPrice.lySystemGpInr;
+    skuResults.push(canonicalSkuResult);
+
+    // LY baseline under identical approved formulas
+    const baseAssumptions = getAssumptionsForSkuPack(sku.id, basePackMl);
+    const lyTxnsForSku = sku.lyVolumeLakh * LAKH;
+    const lyTotals = calculateSkuScenarioTotals({
+      transactions: lyTxnsForSku,
+      mrpPerBottle: currentPrice,
+      assumptions: baseAssumptions,
+    });
+    lyTransactions += lyTotals.transactions;
+    lyVolumeUc += lyTotals.volumeUC;
+    lyVolumePc += lyTotals.volumePC;
+    lyGsvInr += lyTotals.gsv;
+    lyNsvInr += lyTotals.nsv;
+    lyBottlerGpInr += lyTotals.bottlerGP;
+    lySystemGpInr += lyTotals.systemGP;
 
     weightedSalesElast += sku.salesReadElasticity * bTxns;
     weightedSurveyElast += sku.surveyReadElasticity * bTxns;
     weightedRecElast += sku.recommendedElasticity * bTxns;
-    weightedCompPct += sku.switching.competitorPct * bTxns;
-    weightedOwnPct += sku.switching.ownSkusPct * bTxns;
 
-    return { sku, bTxns, sTxns, bUc, sUc };
+    skuDemandPairs.push({
+      sku,
+      bTxns: canonicalSkuResult.base.transactions,
+      sTxns: canonicalSkuResult.simulated.transactions,
+      bUc: canonicalSkuResult.base.volumeUC,
+      sUc: canonicalSkuResult.simulated.volumeUC,
+    });
+  }
+
+  // First aggregate canonical financial totals to obtain exact group Volume UC & Transaction deltas
+  const preliminaryPayload = buildCanonicalSimulationPayload({
+    scenarioId:
+      presetId === 'q2-740-price-up'
+        ? 'Q2'
+        : presetId === 'q3-740-to-600-all'
+          ? 'Q3'
+          : presetId === 'q4-740-to-600-tu-sprite'
+            ? 'Q4'
+            : 'Q5',
+    type: scenarioTypeCode,
+    brandGroup: activeGroup,
+    basePackMl,
+    simulatedPackMl: simPackMl,
+    baseMRP: currentPrice,
+    simulatedMRP: newPrice,
+    geography: anchorSku?.state ?? 'Telangana',
+    period: 'Avg Month',
+    skuResults,
   });
 
-  const baseVolumeUc = Math.round((baseTransactions * baseSizeLitres) / LITRES_PER_UC);
-  const simVolumeUc = Math.round((simTransactions * simSizeLitres) / LITRES_PER_UC);
-  const lyVolumeUc = Math.round((lyTransactions * baseSizeLitres) / LITRES_PER_UC);
-  const volumeUcDelta = simVolumeUc - baseVolumeUc;
-  const volumeUcImpactPct =
-    baseVolumeUc > 0
-      ? Number(((volumeUcDelta / baseVolumeUc) * 100).toFixed(1))
-      : 0;
+  const gs = preliminaryPayload.groupSummary;
 
-  const baseVolumePc = Math.round(baseTransactions / caseLot);
-  const simVolumePc = Math.round(simTransactions / caseLot);
-  const lyVolumePc = Math.round(lyTransactions / caseLot);
-  const volumePcDelta = simVolumePc - baseVolumePc;
-  const volumePcImpactPct =
-    baseVolumePc > 0
-      ? Number(((volumePcDelta / baseVolumePc) * 100).toFixed(1))
-      : 0;
+  const baseTransactions = gs.transactions.base ?? 0;
+  const simTransactions = gs.transactions.simulated ?? 0;
+  const transactionDelta = gs.transactions.absChange ?? 0;
 
-  const transactionDelta = simTransactions - baseTransactions;
-  const transactionImpactPct =
-    baseTransactions > 0
-      ? Number(((transactionDelta / baseTransactions) * 100).toFixed(1))
-      : 0;
+  const baseVolumeUc = gs.volumeUC.base ?? 0;
+  const simVolumeUc = gs.volumeUC.simulated ?? 0;
+  const volumeUcDelta = gs.volumeUC.absChange ?? 0;
 
-  const baseGsvInr = Math.round(baseNsvInr * GSV_TO_NSV_RATIO);
-  const simGsvInr = Math.round(simNsvInr * GSV_TO_NSV_RATIO);
-  const lyGsvInr = Math.round(lyNsvInr * GSV_TO_NSV_RATIO);
-  const gsvDeltaInr = simGsvInr - baseGsvInr;
-  const gsvImpactPct =
-    baseGsvInr > 0
-      ? Number(((gsvDeltaInr / baseGsvInr) * 100).toFixed(1))
-      : 0;
+  const baseVolumePc = gs.volumePC.base ?? 0;
+  const simVolumePc = gs.volumePC.simulated ?? 0;
+  const volumePcDelta = gs.volumePC.absChange ?? 0;
 
-  const nsvDeltaInr = simNsvInr - baseNsvInr;
-  const nsvImpactPct =
-    baseNsvInr > 0
-      ? Number(((nsvDeltaInr / baseNsvInr) * 100).toFixed(1))
-      : 0;
+  const baseGsvInr = gs.gsv.base ?? 0;
+  const simGsvInr = gs.gsv.simulated ?? 0;
+  const gsvDeltaInr = gs.gsv.absChange ?? 0;
 
-  const cciGpDeltaInr = simCciGpInr - baseCciGpInr;
-  const cciGpImpactPct =
-    baseCciGpInr > 0
-      ? Number(((cciGpDeltaInr / baseCciGpInr) * 100).toFixed(1))
-      : 0;
+  const baseNsvInr = gs.nsv.base ?? 0;
+  const simNsvInr = gs.nsv.simulated ?? 0;
+  const nsvDeltaInr = gs.nsv.absChange ?? 0;
 
-  const bottlerGpDeltaInr = simBottlerGpInr - baseBottlerGpInr;
-  const bottlerGpImpactPct =
-    baseBottlerGpInr > 0
-      ? Number(((bottlerGpDeltaInr / baseBottlerGpInr) * 100).toFixed(1))
-      : 0;
+  const baseCciGpInr = gs.koGP.base ?? 0;
+  const simCciGpInr = gs.koGP.simulated ?? 0;
+  const cciGpDeltaInr = gs.koGP.absChange ?? 0;
 
-  const baseBottlerGmPct =
-    baseNsvInr > 0 ? Number(((baseBottlerGpInr / baseNsvInr) * 100).toFixed(1)) : 0;
-  const simBottlerGmPct =
-    simNsvInr > 0 ? Number(((simBottlerGpInr / simNsvInr) * 100).toFixed(1)) : 0;
-  const bottlerGmImpactPts = Number((simBottlerGmPct - baseBottlerGmPct).toFixed(1));
+  const baseBottlerGpInr = gs.bottlerGP.base ?? 0;
+  const simBottlerGpInr = gs.bottlerGP.simulated ?? 0;
+  const bottlerGpDeltaInr = gs.bottlerGP.absChange ?? 0;
 
-  const baseSystemGpInr = baseBottlerGpInr + baseCciGpInr;
-  const simSystemGpInr = simBottlerGpInr + simCciGpInr;
-  const systemGpDeltaInr = simSystemGpInr - baseSystemGpInr;
-  const systemGpImpactPct =
-    baseSystemGpInr > 0
-      ? Number(((systemGpDeltaInr / baseSystemGpInr) * 100).toFixed(1))
-      : 0;
+  const baseSystemGpInr = gs.systemGP.base ?? 0;
+  const simSystemGpInr = gs.systemGP.simulated ?? 0;
+  const systemGpDeltaInr = gs.systemGP.absChange ?? 0;
 
-  const baseSystemGmPct =
-    baseNsvInr > 0 ? Number(((baseSystemGpInr / baseNsvInr) * 100).toFixed(1)) : 0;
-  const simSystemGmPct =
-    simNsvInr > 0 ? Number(((simSystemGpInr / simNsvInr) * 100).toFixed(1)) : 0;
-  const systemGmImpactPts = Number((simSystemGmPct - baseSystemGmPct).toFixed(1));
-
-  const absTxns = Math.abs(transactionDelta);
-  const absUc = Math.abs(volumeUcDelta);
+  const absTxnsRounded = Math.round(Math.abs(transactionDelta));
+  const absUcRounded = Math.round(Math.abs(volumeUcDelta));
   const simTargetPack = presetId === 'q5-225l-price-up' ? 'PET 2.25L' : 'PET 750.00ML';
 
   // Net Volume UC aggregation across all SKUs in selected BrandGroup (ALL / CFL / TS):
-  // - Intra-group transfers (within selected brands/pack) are netted out
-  // - For ALL, all intra-portfolio CCI transfers net to zero (0% / 0 UC)
-  // - For CFL / TS, Internal reflects net transfers ONLY to CCI brands/packs outside selected scope
+  // - Intra-group transfers cancel to 0
+  // - For ALL, all intra-portfolio CCI transfers net to 0% / 0 UC
+  // - Three net components reconcile to selected group's total Volume UC change
   const internalExternalMap = new Map<string, { pack: string; weightUc: number }>();
   let rawInternalExternalUc = 0;
   let rawIntraGroupNettedUc = 0;
   let rawCompUc = 0;
   let rawOthersUc = 0;
 
-  skuBaseAndSimPairs.forEach(({ sku, bUc, sUc }) => {
+  skuDemandPairs.forEach(({ sku, bUc, sUc }) => {
     const absSkuUc = Math.max(0, Math.abs(sUc - bUc));
     rawCompUc += (absSkuUc * sku.switching.competitorPct) / 100;
     rawOthersUc += (absSkuUc * sku.switching.leavesCategoryPct) / 100;
@@ -1982,11 +1765,11 @@ export function computePresetScenario(
     const entries = getInternalSkuEntries(sku);
     entries.forEach((entry) => {
       const entryUc = (absSkuUc * entry.pct) / 100;
-      const entryBrand = extractBrandFromSkuName(entry.name);
+      const entryBrandId = resolveCanonicalBrandId(extractBrandFromSkuName(entry.name));
       const isWithinSimulatedScope =
         activeGroup === 'ALL'
           ? true
-          : groupBrands.includes(entryBrand) && entry.pack === simTargetPack;
+          : groupBrandIds.has(entryBrandId) && entry.pack === simTargetPack;
 
       if (isWithinSimulatedScope) {
         rawIntraGroupNettedUc += entryUc;
@@ -2018,8 +1801,8 @@ export function computePresetScenario(
 
   const [secInternalUc, secCompUc, secCatUc] =
     activeGroup === 'ALL'
-      ? [0, ...allocateExactInteger(absUc, [rawCompUc, rawOthersUc])]
-      : allocateExactInteger(absUc, [
+      ? [0, ...allocateExactInteger(absUcRounded, [rawCompUc, rawOthersUc])]
+      : allocateExactInteger(absUcRounded, [
           rawInternalExternalUc,
           rawCompUc,
           rawOthersUc,
@@ -2027,12 +1810,42 @@ export function computePresetScenario(
 
   const [secInternalTxns, secCompTxns, secCatTxns] =
     activeGroup === 'ALL'
-      ? [0, ...allocateExactInteger(absTxns, [rawCompUc, rawOthersUc])]
-      : allocateExactInteger(absTxns, [
+      ? [0, ...allocateExactInteger(absTxnsRounded, [rawCompUc, rawOthersUc])]
+      : allocateExactInteger(absTxnsRounded, [
           rawInternalExternalUc,
           rawCompUc,
           rawOthersUc,
         ]);
+
+  const isVolumeLoss =
+    volumeUcDelta < 0 || (volumeUcDelta === 0 && transactionDelta < 0);
+  const volSign = isVolumeLoss ? -1 : 1;
+
+  const volumeMovementReconciliation: VolumeMovementReconciliation = {
+    brandGroup: activeGroup,
+    totalVolumeUcDelta: volumeUcDelta,
+    internalNetUc: volSign * secInternalUc,
+    competitionUc: volSign * secCompUc,
+    categoryUc: volSign * secCatUc,
+    intraGroupNettedUc: nettedIntraGroupUc,
+    reconciledDifferenceUc:
+      volumeUcDelta - volSign * (secInternalUc + secCompUc + secCatUc),
+  };
+
+  // Build final validated canonical payload including volume movement reconciliation
+  const canonicalPayload = buildCanonicalSimulationPayload({
+    scenarioId: preliminaryPayload.scenario.id,
+    type: scenarioTypeCode,
+    brandGroup: activeGroup,
+    basePackMl,
+    simulatedPackMl: simPackMl,
+    baseMRP: currentPrice,
+    simulatedMRP: newPrice,
+    geography: anchorSku?.state ?? 'Telangana',
+    period: 'Avg Month',
+    skuResults,
+    volumeMovementReconciliation,
+  });
 
   const sortedInternal = Array.from(internalExternalMap.entries())
     .map(([skuName, meta]) => ({
@@ -2101,9 +1914,6 @@ export function computePresetScenario(
     volumeUc: compRowUcs[idx] ?? 0,
   }));
 
-  const isVolumeLoss =
-    volumeUcDelta < 0 || (volumeUcDelta === 0 && transactionDelta < 0);
-
   const volumeSourcingSections: VolumeSourcingSection[] = [
     {
       key: 'internal',
@@ -2139,51 +1949,19 @@ export function computePresetScenario(
     : `${brandScopeLabel} · ${basePackSizeLabel}: ₹${currentPrice} → ₹${newPrice}`;
 
   const valueChainRows = buildValueChainRows({
-    caseLot,
+    groupSummary: canonicalPayload.groupSummary,
     currentPrice,
     newPrice,
-    baseSizeLitres,
-    simSizeLitres,
-    baseTransactions,
-    simTransactions,
-    baseVolumePc,
-    simVolumePc,
-    baseNsvInr,
-    simNsvInr,
-    baseCciGpInr,
-    simCciGpInr,
-    baseBottlerGpInr,
-    simBottlerGpInr,
-    baseSystemGpInr,
-    simSystemGpInr,
-    baseBottlerGmPct,
-    simBottlerGmPct,
-    baseSystemGmPct,
-    simSystemGmPct,
   });
 
   const insights = buildSimulationInsights({
-    scenarioTitle,
     brandScopeLabel,
     changeType,
     basePackSizeLabel,
     simPackSizeLabel,
     currentPrice,
     newPrice,
-    transactionDelta,
-    transactionImpactPct,
-    volumeUcDelta,
-    volumeUcImpactPct,
-    nsvDeltaInr,
-    nsvImpactPct,
-    cciGpDeltaInr,
-    cciGpImpactPct,
-    bottlerGpDeltaInr,
-    bottlerGpImpactPct,
-    bottlerGmImpactPts,
-    systemGpDeltaInr,
-    systemGpImpactPct,
-    systemGmImpactPts,
+    groupSummary: canonicalPayload.groupSummary,
     volumeSourcingSections,
   });
 
@@ -2195,23 +1973,7 @@ export function computePresetScenario(
     simPackSizeLabel,
     currentPrice,
     newPrice,
-    caseLot,
-    baseTransactions,
-    simTransactions,
-    baseVolumeUc,
-    simVolumeUc,
-    baseVolumePc,
-    simVolumePc,
-    baseGsvInr,
-    simGsvInr,
-    baseNsvInr,
-    simNsvInr,
-    baseBottlerGpInr,
-    simBottlerGpInr,
-    bottlerGmImpactPts,
-    baseSystemGpInr,
-    simSystemGpInr,
-    systemGmImpactPts,
+    groupSummary: canonicalPayload.groupSummary,
     volumeSourcingSections,
     nettedIntraGroupUc,
   });
@@ -2224,19 +1986,12 @@ export function computePresetScenario(
     simPackSizeLabel,
     currentPrice,
     newPrice,
-    transactionImpactPct,
-    volumeUcImpactPct,
-    nsvImpactPct,
-    bottlerGpImpactPct,
-    bottlerGmImpactPts,
-    systemGpImpactPct,
+    groupSummary: canonicalPayload.groupSummary,
     volumeSourcingSections,
   });
 
   const priceChangePct =
-    currentPrice > 0
-      ? Number((((newPrice - currentPrice) / currentPrice) * 100).toFixed(1))
-      : 0;
+    currentPrice > 0 ? ((newPrice - currentPrice) / currentPrice) * 100 : null;
 
   return {
     sku: {
@@ -2255,48 +2010,50 @@ export function computePresetScenario(
     currentPrice,
     newPrice,
     priceChangePct,
-    volumeImpactPct: volumeUcImpactPct,
-    volumeDeltaLakh: Number(((simTransactions - baseTransactions) / LAKH).toFixed(1)),
-    baseVolumeLakh: Number((baseTransactions / LAKH).toFixed(1)),
-    simVolumeLakh: Number((simTransactions / LAKH).toFixed(1)),
-    lyVolumeLakh: Number((lyTransactions / LAKH).toFixed(1)),
-    nsvImpactPct,
-    nsvDeltaLakh: Number((nsvDeltaInr / LAKH).toFixed(1)),
-    baseNsvLakh: Number((baseNsvInr / LAKH).toFixed(1)),
-    simNsvLakh: Number((simNsvInr / LAKH).toFixed(1)),
-    lyNsvLakh: Number((lyNsvInr / LAKH).toFixed(1)),
-    gpImpactPct: bottlerGpImpactPct,
-    gpDeltaLakh: Number((bottlerGpDeltaInr / LAKH).toFixed(1)),
-    baseGpLakh: Number((baseBottlerGpInr / LAKH).toFixed(1)),
-    simGpLakh: Number((simBottlerGpInr / LAKH).toFixed(1)),
-    lyGpLakh: Number((lyBottlerGpInr / LAKH).toFixed(1)),
-    marginImpactPts: bottlerGmImpactPts,
-    baseMarginPct: baseBottlerGmPct,
-    simMarginPct: simBottlerGmPct,
+    volumeImpactPct: canonicalPayload.groupSummary.volumeUC.pctChange,
+    volumeDeltaLakh: transactionDelta / LAKH,
+    baseVolumeLakh: baseTransactions / LAKH,
+    simVolumeLakh: simTransactions / LAKH,
+    lyVolumeLakh: lyTransactions / LAKH,
+    nsvImpactPct: canonicalPayload.groupSummary.nsv.pctChange,
+    nsvDeltaLakh: nsvDeltaInr / LAKH,
+    baseNsvLakh: baseNsvInr / LAKH,
+    simNsvLakh: simNsvInr / LAKH,
+    lyNsvLakh: lyNsvInr / LAKH,
+    gpImpactPct: canonicalPayload.groupSummary.bottlerGP.pctChange,
+    gpDeltaLakh: bottlerGpDeltaInr / LAKH,
+    baseGpLakh: baseBottlerGpInr / LAKH,
+    simGpLakh: simBottlerGpInr / LAKH,
+    lyGpLakh: lyBottlerGpInr / LAKH,
+    marginImpactPts: canonicalPayload.groupSummary.bottlerGMPercent.absChange,
+    baseMarginPct: canonicalPayload.groupSummary.bottlerGMPercent.base,
+    simMarginPct: canonicalPayload.groupSummary.bottlerGMPercent.simulated,
+
+    canonicalPayload,
 
     baseTransactions,
     simTransactions,
     lyTransactions,
     transactionDelta,
-    transactionImpactPct,
+    transactionImpactPct: canonicalPayload.groupSummary.transactions.pctChange,
 
     baseVolumeUc,
     simVolumeUc,
     lyVolumeUc,
     volumeUcDelta,
-    volumeUcImpactPct,
+    volumeUcImpactPct: canonicalPayload.groupSummary.volumeUC.pctChange,
 
     baseVolumePc,
     simVolumePc,
     lyVolumePc,
     volumePcDelta,
-    volumePcImpactPct,
+    volumePcImpactPct: canonicalPayload.groupSummary.volumePC.pctChange,
 
     baseGsvInr,
     simGsvInr,
     lyGsvInr,
     gsvDeltaInr,
-    gsvImpactPct,
+    gsvImpactPct: canonicalPayload.groupSummary.gsv.pctChange,
 
     baseNsvInr,
     simNsvInr,
@@ -2306,31 +2063,31 @@ export function computePresetScenario(
     baseCciGpInr,
     simCciGpInr,
     cciGpDeltaInr,
-    cciGpImpactPct,
+    cciGpImpactPct: canonicalPayload.groupSummary.koGP.pctChange,
 
     baseBottlerGpInr,
     simBottlerGpInr,
     lyBottlerGpInr,
     bottlerGpDeltaInr,
-    bottlerGpImpactPct,
+    bottlerGpImpactPct: canonicalPayload.groupSummary.bottlerGP.pctChange,
 
-    baseBottlerGmPct,
-    simBottlerGmPct,
-    bottlerGmImpactPts,
+    baseBottlerGmPct: canonicalPayload.groupSummary.bottlerGMPercent.base,
+    simBottlerGmPct: canonicalPayload.groupSummary.bottlerGMPercent.simulated,
+    bottlerGmImpactPts: canonicalPayload.groupSummary.bottlerGMPercent.absChange,
 
     baseSystemGpInr,
     simSystemGpInr,
     lySystemGpInr,
     systemGpDeltaInr,
-    systemGpImpactPct,
+    systemGpImpactPct: canonicalPayload.groupSummary.systemGP.pctChange,
 
-    baseSystemGmPct,
-    simSystemGmPct,
-    systemGmImpactPts,
+    baseSystemGmPct: canonicalPayload.groupSummary.systemGMPercent.base,
+    simSystemGmPct: canonicalPayload.groupSummary.systemGMPercent.simulated,
+    systemGmImpactPts: canonicalPayload.groupSummary.systemGMPercent.absChange,
 
-    salesReadVolPct: transactionImpactPct,
-    surveyReadVolPct: transactionImpactPct,
-    recommendedVolPct: transactionImpactPct,
+    salesReadVolPct: canonicalPayload.groupSummary.transactions.pctChange ?? 0,
+    surveyReadVolPct: canonicalPayload.groupSummary.transactions.pctChange ?? 0,
+    recommendedVolPct: canonicalPayload.groupSummary.transactions.pctChange ?? 0,
     salesReadElasticity:
       baseTransactions > 0 ? Number((weightedSalesElast / baseTransactions).toFixed(2)) : anchorSku.salesReadElasticity,
     surveyReadElasticity:
@@ -2338,7 +2095,7 @@ export function computePresetScenario(
     recommendedElasticity:
       baseTransactions > 0 ? Number((weightedRecElast / baseTransactions).toFixed(2)) : anchorSku.recommendedElasticity,
     confidence: 'High',
-    confidenceNote: 'portfolio-weighted sales history & conjoint read',
+    confidenceNote: `portfolio-weighted sales history & conjoint read · ${UNIT_CASE_LITRES} L/UC`,
     skuWaterfall: [],
     portfolioWaterfall: [],
     skuWaterfallInr: [],
@@ -2350,8 +2107,8 @@ export function computePresetScenario(
     volumeSourceTitle: isVolumeLoss
       ? 'Where does the lost volume go?'
       : 'Where does the extra volume come from?',
-    volumeSourceSubtitle: `${formatCompactNumber(absUc)} UC (${formatCompactNumber(
-      absTxns
+    volumeSourceSubtitle: `${formatCompactNumber(absUcRounded)} UC (${formatCompactNumber(
+      absTxnsRounded
     )} txns) ${isVolumeLoss ? 'lost' : 'gained'} per month across ${
       activeGroup === 'ALL' ? 'ALL brands' : activeGroup
     }`,
