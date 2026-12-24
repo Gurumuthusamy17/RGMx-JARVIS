@@ -1,0 +1,51 @@
+{
+  "brands": [
+    {
+      "brandId": "COCA_COLA",
+      "displayName": "Coca-Cola",
+      "brandGroup": "CFL",
+      "aliases": ["Coca-Cola", "Coca Cola", "CocaCola", "CC", "Coke", "COCA_COLA"]
+    },
+    {
+      "brandId": "FANTA",
+      "displayName": "Fanta",
+      "brandGroup": "CFL",
+      "aliases": ["Fanta", "FANTA"]
+    },
+    {
+      "brandId": "LIMCA",
+      "displayName": "Limca",
+      "brandGroup": "CFL",
+      "aliases": ["Limca", "LIMCA"]
+    },
+    {
+      "brandId": "THUMS_UP",
+      "displayName": "Thums Up",
+      "brandGroup": "TS",
+      "aliases": ["Thums Up", "Thums-Up", "ThumsUp", "TU", "THUMS_UP"]
+    },
+    {
+      "brandId": "SPRITE",
+      "displayName": "Sprite",
+      "brandGroup": "TS",
+      "aliases": ["Sprite", "SPRITE"]
+    }
+  ],
+  "groups": {
+    "ALL": {
+      "label": "All Sparkling Brands (Coca-Cola, Fanta, Limca, Sprite, Thums Up)",
+      "shortLabel": "All Brands",
+      "members": ["COCA_COLA", "FANTA", "LIMCA", "THUMS_UP", "SPRITE"]
+    },
+    "CFL": {
+      "label": "Coca-Cola, Fanta & Limca",
+      "shortLabel": "CFL (Coca-Cola, Fanta, Limca)",
+      "members": ["COCA_COLA", "FANTA", "LIMCA"]
+    },
+    "TS": {
+      "label": "Thums Up & Sprite",
+      "shortLabel": "TS (Thums Up, Sprite)",
+      "members": ["THUMS_UP", "SPRITE"]
+    }
+  }
+}
